@@ -31,7 +31,10 @@ static const char *kPalette[] = {
 
 MainWindow::MainWindow()
 {
-	setWindowTitle(tr("PO7-640 Linux Control Center"));
+	setWindowTitle(tr("PO7-640 Linux Control Center v%1")
+			       .arg(QApplication::applicationVersion()));
+	statusBar()->addPermanentWidget(new QLabel(
+		QStringLiteral("v") + QApplication::applicationVersion(), this));
 
 	/* Loaded first: the fan sliders take their initial position from it. */
 	m_hadConfig = m_settings.load(Settings::configPath());

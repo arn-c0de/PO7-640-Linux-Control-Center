@@ -99,18 +99,23 @@ int main(int argc, char **argv)
 			QCoreApplication app(argc, argv);
 			return turnLightingOff();
 		}
+		if (arg == QLatin1String("--version") || arg == QLatin1String("-V")) {
+			QTextStream(stdout) << "po7cc " PO7CC_VERSION "\n";
+			return 0;
+		}
 		if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) {
 			QTextStream(stdout)
-				<< "Usage: po7cc [--restore|--led-off]\n"
+				<< "Usage: po7cc [--restore|--led-off|--version]\n"
 				<< "  --restore   apply the saved settings and exit\n"
-				<< "  --led-off   switch all chassis lighting off and exit\n";
+				<< "  --led-off   switch all chassis lighting off and exit\n"
+				<< "  --version   print the version and exit\n";
 			return 0;
 		}
 	}
 
 	QApplication app(argc, argv);
 	app.setApplicationName(QStringLiteral("PO7-640 Linux Control Center"));
-	app.setApplicationVersion(QStringLiteral("0.2"));
+	app.setApplicationVersion(QStringLiteral(PO7CC_VERSION));
 	app.setOrganizationName(QStringLiteral("po7cc"));
 
 	MainWindow window;

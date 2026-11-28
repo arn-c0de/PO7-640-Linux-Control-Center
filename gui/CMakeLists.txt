@@ -3,7 +3,7 @@
 # PO7-640 Linux Control Center - graphical front end
 cmake_minimum_required(VERSION 3.16)
 
-project(po7cc VERSION 0.1 LANGUAGES CXX)
+project(po7cc VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -20,6 +20,9 @@ add_executable(po7cc
 )
 
 target_link_libraries(po7cc PRIVATE Qt6::Widgets)
+
+# Single source of the version: the project() line above.
+target_compile_definitions(po7cc PRIVATE PO7CC_VERSION="${PROJECT_VERSION}")
 
 include(GNUInstallDirs)
 
