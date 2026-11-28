@@ -1,0 +1,121 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com> */
+/*
+ * PO7-640 Linux Control Center - graphical front end.
+ *
+ * Writing to the po7probe debugfs file and to the hwmon PWM attributes needs
+ * root, so the program is normally started through gui.sh or po7cc-launcher,
+ * which use pkexec. Running it as an ordinary user still works: the interface
+ * comes up read-only and says why.
+ *
+ * With --restore it applies the saved settings and exits, no GUI and no
+ * display needed. That is what po7cc-restore.service calls at boot, because
+ * fan setpoints do not survive the driver unloading.
+ */
+#include <QApplication>
+#include <QCoreApplication>
+#include <QTextStream>
+
+#include "mainwindow.h"
+#include "settings.h"
+
+static int restoreSavedSettings()
+{
+	QTextStream err(stderr);
+
+	Settings settings;
+	if (!settings.load(Settings::configPath())) {
+		err << "po7cc: no saved settings at " << Settings::configPath()
+		    << "\n";
+		return 1;
+	}
+
+	LedController led;
+	FanController fans;
+
+	QString why;
+	if (!led.available(&why))
+		err << "po7cc: lighting skipped: " << why << "\n";
+
+	/*
+	 * Lighting is optional here - it needs the research probe, and the
+	 * firmware keeps colours across a power cycle anyway. Fan setpoints do
+	 * not survive the driver unloading, and putting them back is the whole
+	 * reason po7cc-restore.service exists. Without the driver there is
+	 * nothing to restore, so fail rather than let the unit report success.
+	 */
+	if (!fans.available()) {
+		err << "po7cc: predator_orion hwmon not found, "
+		       "no fan setpoint was restored\n";
+		return 1;
+	}
+
+	QString error;
+	if (!settings.applyTo(led, fans, &error)) {
+		err << "po7cc: " << error << "\n";
+		return 1;
+	}
+	return 0;
+}
+
+static int turnLightingOff()
+{
+	QTextStream err(stderr);
+	QTextStream out(stdout);
+	LedController led;
+	QString why;
+
+	if (!led.available(&why)) {
+		err << "po7cc: cannot switch lighting off: " << why << "\n";
+		return 1;
+	}
+
+	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
+		/* Keep the normal Acer effect parameters; only change the status. */
+		const int effect = zone == 0 ? 1 : 0;
+		const int speed = zone == 0 ? 5 : 0;
+		const int duration = zone == 0 ? 5 : 0;
+		if (!led.setBehavior(zone, false, effect, speed, duration, 0)) {
+			err << "po7cc: cannot switch zone " << zone << " off: "
+			    << led.lastError() << "\n";
+			return 1;
+		}
+	}
+
+	out << "PO7-640 lighting switched off.\n";
+	return 0;
+}
+
+int main(int argc, char **argv)
+{
+	for (int i = 1; i < argc; ++i) {
+		const QString arg = QString::fromLocal8Bit(argv[i]);
+
+		if (arg == QLatin1String("--restore")) {
+			QCoreApplication app(argc, argv);
+			return restoreSavedSettings();
+		}
+		if (arg == QLatin1String("--led-off")) {
+			QCoreApplication app(argc, argv);
+			return turnLightingOff();
+		}
+		if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) {
+			QTextStream(stdout)
+				<< "Usage: po7cc [--restore|--led-off]\n"
+				<< "  --restore   apply the saved settings and exit\n"
+				<< "  --led-off   switch all chassis lighting off and exit\n";
+			return 0;
+		}
+	}
+
+	QApplication app(argc, argv);
+	app.setApplicationName(QStringLiteral("PO7-640 Linux Control Center"));
+	app.setApplicationVersion(QStringLiteral("0.2"));
+	app.setOrganizationName(QStringLiteral("po7cc"));
+
+	MainWindow window;
+	window.resize(960, 660);
+	window.show();
+
+	return app.exec();
+}

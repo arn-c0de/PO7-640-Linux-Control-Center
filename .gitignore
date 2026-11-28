@@ -1,0 +1,41 @@
+# Public repo (GitHub) is versioned separately
+public/
+
+# Build artefacts
+*.o
+*.ko
+*.mod
+*.mod.c
+*.cmd
+.*.cmd
+*.symvers
+*.order
+.tmp_versions/
+Module.symvers
+modules.order
+gui/build/
+
+# Compiled research tools
+research/superio/sioid
+research/superio/ecdump
+research/superio/ecmon
+research/superio/pwmtest
+research/superio/ledec
+tools/po7ctl
+
+# Firmware extracts (Acer material, not redistributed)
+research/dump/
+
+# Internal analysis notes (kept locally, not published)
+docs/
+
+# Local BIOS dumps from test runs
+research/led/*-before.*
+research/led/*-after.*
+
+# Machine-specific captures that must never be committed (see SECURITY.md)
+*dmidecode*
+*.aml
+*.dsl
+acpidump*
+*bmof*

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com>
+[Unit]
+Description=Switch PO7-640 chassis lighting off
+# The debugfs interface is provided by the WMI probe module.
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=@PO7CC_BIN@ --led-off
+
+[Install]
+WantedBy=multi-user.target

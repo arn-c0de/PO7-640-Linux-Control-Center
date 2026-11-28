@@ -1,0 +1,9 @@
+labels: ["type: feature"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Idea
+      description: What should be possible, and why?
+    validations:
+      required: true

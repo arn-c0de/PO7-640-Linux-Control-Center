@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com>
+[Unit]
+Description=Restore PO7-640 fan and lighting settings
+# The hwmon attributes only exist once the driver is up.
+After=systemd-modules-load.service
+ConditionPathExists=/etc/po7ctl/po7cc.conf
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=@PO7CC_BIN@ --restore
+# po7cc exits non-zero when the driver is not up, so a failed unit means the
+# fan setpoints really were not restored rather than the unit being skipped.
+
+[Install]
+WantedBy=multi-user.target

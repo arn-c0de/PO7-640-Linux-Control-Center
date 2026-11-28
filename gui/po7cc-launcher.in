@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com>
+# Start the PO7-640 Linux Control Center with the privileges it needs.
+#
+# The LED path writes to /sys/kernel/debug/po7probe/call, the fan path to the
+# hwmon PWM attributes. Both are root-only, so the GUI is run through pkexec.
+# The probe module has a deliberately separate write gate and is not loaded
+# here; load it yourself when you want LED control:
+#
+#   sudo make -C research/probe load-rw
+
+set -eu
+
+# Absolute path on purpose: pkexec resolves a bare name through PATH, and the
+# PATH of the invoking user is not something a root program should follow.
+BIN="@PO7CC_BIN@"
+
+[ -x "$BIN" ] || { echo "po7cc-launcher: $BIN is missing" >&2; exit 1; }
+
+# pkexec scrubs the environment, so the graphical session has to be handed
+# over explicitly. Only variables that are really set are passed on: an empty
+# WAYLAND_DISPLAY still counts as set for Qt, which then opens a Wayland
+# connection that cannot work instead of falling back to X11. XDG_RUNTIME_DIR
+# matters just as much - without it Qt falls back to /tmp/runtime-root and the
+# Wayland socket, which lives in the runtime directory, is out of reach.
+if [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ]; then
+	XAUTHORITY=$HOME/.Xauthority
+fi
+
+set -- "$BIN" "$@"
+for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
+	XDG_SESSION_TYPE XDG_CURRENT_DESKTOP QT_QPA_PLATFORM \
+	QT_QPA_PLATFORMTHEME
+do
+	eval "value=\${$var:-}"
+	if [ -n "$value" ]; then
+		set -- "$var=$value" "$@"
+	fi
+done
+
+exec pkexec env "$@"

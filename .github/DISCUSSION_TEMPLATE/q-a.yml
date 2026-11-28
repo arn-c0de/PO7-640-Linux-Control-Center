@@ -1,0 +1,12 @@
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Question
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Model and BIOS
+      description: "`cat /sys/class/dmi/id/board_name /sys/class/dmi/id/bios_version`"

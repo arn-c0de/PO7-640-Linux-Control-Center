@@ -1,0 +1,46 @@
+name: Hardware report
+description: Results from another PO7-640, BIOS release or related Orion model
+labels: ["hw: new system", "help wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing! Please start with the read-only tools.
+        Writing tools are untested on your hardware and may misbehave.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: Predator PO7-640
+    validations:
+      required: true
+  - type: textarea
+    id: dmi
+    attributes:
+      label: DMI information
+      description: Output of `cat /sys/class/dmi/id/{board_vendor,board_name,bios_version,bios_date}` (no serial numbers, see SECURITY.md)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: sioid
+    attributes:
+      label: Super I/O
+      description: "`make -C research/superio && sudo research/superio/sioid`"
+      render: text
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: Module loads (`sudo make load`)
+        - label: "`po7ctl status` shows plausible fan speeds and temperatures"
+        - label: Setting fan speed works
+        - label: LED off/on works
+        - label: LED colours work
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that behaved differently, plus `po7ctl status` output.
+      render: text

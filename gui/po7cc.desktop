@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com>
+[Desktop Entry]
+Type=Application
+Name=PO7-640 Linux Control Center
+Comment=Fan, temperature and RGB/LED control for the Predator Orion 7000 PO7-640
+Exec=po7cc-launcher
+Icon=preferences-desktop-theme
+Terminal=false
+Categories=System;Settings;HardwareSettings;
+Keywords=fan;temperature;rgb;led;predator;orion;po7-640;

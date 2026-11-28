@@ -1,0 +1,43 @@
+title: "[Hardware] "
+labels: ["hw: new system"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share results from another PO7-640, BIOS release or related Orion model.
+        Please start with the read-only tools. For a concrete bug, open an issue instead.
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      placeholder: Predator PO7-640
+    validations:
+      required: true
+  - type: textarea
+    id: dmi
+    attributes:
+      label: DMI information
+      description: Output of `cat /sys/class/dmi/id/{board_vendor,board_name,bios_version,bios_date}` (no serial numbers, see SECURITY.md)
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: sioid
+    attributes:
+      label: Super I/O
+      description: "`make -C research/superio && sudo research/superio/sioid`"
+      render: text
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: Module loads
+        - label: "`po7ctl status` shows plausible values"
+        - label: Fan control works
+        - label: LED off/on works
+        - label: LED colours work
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
