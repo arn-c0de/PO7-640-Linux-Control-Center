@@ -1,5 +1,9 @@
 # PO7-640 Linux Control Center
 
+[![CI](https://github.com/arn-c0de/PO7-640-Linux-Control-Center/actions/workflows/ci.yml/badge.svg)](https://github.com/arn-c0de/PO7-640-Linux-Control-Center/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/arn-c0de/PO7-640-Linux-Control-Center)](https://github.com/arn-c0de/PO7-640-Linux-Control-Center/releases)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/license-GPL--2.0--or--later-blue)](LICENSE)
+
 Linux fan, temperature, hwmon and RGB/LED control for the Predator Orion 7000
 PO7-640 with IT8637E Super I/O and WMI support.
 
@@ -86,6 +90,10 @@ with the read-only tools; writing tools can misbehave on untested hardware.
 Never post serial numbers, full `dmidecode` output, firmware or BIOS dumps.
 [`SECURITY.md`](SECURITY.md) lists what to keep private and how to report
 security issues.
+
+How to contribute is in [`CONTRIBUTING.md`](CONTRIBUTING.md), open questions
+and plans in [`ROADMAP.md`](ROADMAP.md), and changes per release in
+[`CHANGELOG.md`](CHANGELOG.md).
 
 ## Requirements
 
