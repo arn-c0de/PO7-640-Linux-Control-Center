@@ -19,6 +19,10 @@ DKMS_VER  := $(shell sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' $(DKMS_CONF))
 DKMS_ID   := $(DKMS_NAME)/$(DKMS_VER)
 DKMS_SRC  := /usr/src/$(DKMS_NAME)-$(DKMS_VER)
 
+# Every version DKMS holds for the module, not just the current one, so a
+# version change does not leave the old build registered next to the new one.
+DKMS_ALL_VERS = dkms status -m $(DKMS_NAME) | sed -n 's|^[^/]*/\([^,:]*\)[,:].*|\1|p' | sort -u
+
 all: kernel tools
 
 kernel:
@@ -48,9 +52,10 @@ install: tools
 		[ -e "$$ko" ] || continue; \
 		rm -f "$$ko"; echo "  removed stale $$ko"; \
 	done; \
-	if dkms status -m $(DKMS_NAME) -v $(DKMS_VER) | grep -q .; then \
-		dkms remove $(DKMS_ID) --all; \
-	fi; \
+	for v in $$($(DKMS_ALL_VERS)); do \
+		dkms remove $(DKMS_NAME)/$$v --all; \
+		[ "$$v" = "$(DKMS_VER)" ] || rm -rf /usr/src/$(DKMS_NAME)-$$v; \
+	done; \
 	dkms add $(DKMS_ID); \
 	for b in /lib/modules/*/build; do \
 		kv="$${b%/build}"; kv="$${kv##*/}"; \
@@ -101,8 +106,10 @@ install-gui: gui
 
 uninstall:
 	@[ -n "$(DESTDIR)" ] || ! command -v dkms >/dev/null || \
-	  ! dkms status -m $(DKMS_NAME) -v $(DKMS_VER) | grep -q . || \
-	  dkms remove $(DKMS_ID) --all
+	  for v in $$($(DKMS_ALL_VERS)); do \
+		dkms remove $(DKMS_NAME)/$$v --all; \
+		rm -rf /usr/src/$(DKMS_NAME)-$$v; \
+	  done
 	rm -rf $(DESTDIR)$(DKMS_SRC)
 	rm -f $(DESTDIR)$(MODDIR)/predator_orion.ko
 	rm -f $(DESTDIR)$(PREFIX)/bin/po7ctl

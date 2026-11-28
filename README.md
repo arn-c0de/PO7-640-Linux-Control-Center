@@ -112,7 +112,7 @@ po7ctl status
 ```
 
 `make install` hands the module to DKMS, which keeps the sources in
-`/usr/src/predator-orion-1.0` and rebuilds it for every kernel that gets
+`/usr/src/predator-orion-0.1.0` and rebuilds it for every kernel that gets
 installed afterwards. A kernel update therefore no longer leaves the machine
 without fan control, and nothing has to be repeated by hand. It also builds the
 module for every kernel already installed, not just the running one.
