@@ -101,7 +101,7 @@ and plans in [`ROADMAP.md`](ROADMAP.md), and changes per release in
 - Kernel headers and DKMS: `sudo apt install dkms linux-headers-$(uname -r) build-essential`
   (DKMS is what rebuilds the module after a kernel update; without it, see
   `make install-static` below)
-- Secure Boot disabled, or sign the module yourself
+- With Secure Boot on, the modules have to be signed: see [`SECURE_BOOT.md`](SECURE_BOOT.md)
 - For the GUI only: `cmake`, `qt6-base-dev`
 
 Both modules check the DMI board identification and the Super I/O chip ID
@@ -111,6 +111,22 @@ expose the same WMI GUID with a different method mapping. On any other board
 they refuse to load. `ignore_dmi=1` overrides that, and is dangerous.
 
 ## Installation
+
+### Package (Ubuntu 24.04+, Linux Mint 22+, Debian 13+)
+
+Download the `.deb` from the [latest release](https://github.com/arn-c0de/PO7-640-Linux-Control-Center/releases/latest)
+and install it:
+
+```sh
+sudo apt install ./po7-640-control-center_*_amd64.deb
+sudo modprobe predator_orion && sudo modprobe po7probe
+```
+
+The package registers both modules with DKMS, so they are rebuilt after every
+kernel update, and loads them at boot. It contains `po7ctl`, the GUI and the
+systemd units. For Arch Linux there is a `PKGBUILD` in `packaging/arch/`.
+
+### From source
 
 ```sh
 make                      # build kernel module and CLI

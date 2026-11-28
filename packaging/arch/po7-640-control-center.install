@@ -1,0 +1,8 @@
+post_install() {
+  echo 'Load now: sudo modprobe predator_orion && sudo modprobe po7probe'
+  echo 'With Secure Boot on, read /usr/share/doc/po7-640-control-center/SECURE_BOOT.md'
+}
+
+post_upgrade() {
+  post_install
+}

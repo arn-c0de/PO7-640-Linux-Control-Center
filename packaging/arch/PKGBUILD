@@ -1,0 +1,29 @@
+# Maintainer: arn-c0de <arn-c0de@protonmail.com>
+#
+# AUR package. Before uploading, update the checksum: `updpkgsums`.
+# The dkms package's pacman hook builds the modules on install and on every
+# kernel update.
+
+pkgname=po7-640-control-center
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Fan, temperature and RGB/LED control for the Acer Predator Orion PO7-640 (DKMS)'
+arch=('x86_64')
+url='https://github.com/arn-c0de/PO7-640-Linux-Control-Center'
+license=('GPL-2.0-or-later')
+depends=('dkms' 'qt6-base' 'polkit')
+makedepends=('cmake')
+optdepends=('lm_sensors: read the fans with sensors and fancontrol'
+            'linux-headers: build the modules for the stock kernel')
+backup=('etc/modules-load.d/predator-orion.conf'
+        'etc/modules-load.d/po7probe.conf'
+        'etc/modprobe.d/po7probe.conf')
+install=po7-640-control-center.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "PO7-640-Linux-Control-Center-$pkgver"
+  BUILD_DIR="$srcdir/build" packaging/stage.sh "$pkgdir"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

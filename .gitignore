@@ -39,3 +39,7 @@ research/led/*-after.*
 *.dsl
 acpidump*
 *bmof*
+
+# Package build output
+packaging/build/
+packaging/out/

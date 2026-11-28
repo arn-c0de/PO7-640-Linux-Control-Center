@@ -10,8 +10,9 @@
 ## Next
 
 - [ ] Hardware reports from other PO7-640 units and BIOS releases.
-- [ ] Step-by-step guide for signing the module with Secure Boot enabled.
-- [ ] Packages: AUR and a `.deb`.
+- [x] Step-by-step guide for signing the module with Secure Boot enabled.
+- [x] `.deb` package and `PKGBUILD`.
+- [ ] Publish the `PKGBUILD` in the AUR.
 - [ ] Screenshots with live LED state.
 
 ## Later
