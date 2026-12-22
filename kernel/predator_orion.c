@@ -21,6 +21,7 @@
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#include <linux/cleanup.h>
 #include <linux/dmi.h>
 #include <linux/hwmon.h>
 #include <linux/io.h>
@@ -163,21 +164,17 @@ static u8 __po7_ec_read(struct po7_data *data, u8 reg)
 
 static u8 po7_ec_read(struct po7_data *data, u8 reg)
 {
-	u8 val;
+	guard(mutex)(&data->lock);
 
-	mutex_lock(&data->lock);
-	val = __po7_ec_read(data, reg);
-	mutex_unlock(&data->lock);
-
-	return val;
+	return __po7_ec_read(data, reg);
 }
 
 static void po7_ec_write(struct po7_data *data, u8 reg, u8 val)
 {
-	mutex_lock(&data->lock);
+	guard(mutex)(&data->lock);
+
 	outb(reg, data->ec_base + EC_ADDR_OFFSET);
 	outb(val, data->ec_base + EC_DATA_OFFSET);
-	mutex_unlock(&data->lock);
 }
 
 /*
@@ -190,7 +187,8 @@ static unsigned int po7_read_tach(struct po7_data *data, int fan)
 {
 	u8 hi, lo, again;
 
-	mutex_lock(&data->lock);
+	guard(mutex)(&data->lock);
+
 	hi = __po7_ec_read(data, reg_tach_hi[fan]);
 	lo = __po7_ec_read(data, reg_tach_lo[fan]);
 	again = __po7_ec_read(data, reg_tach_hi[fan]);
@@ -198,9 +196,15 @@ static unsigned int po7_read_tach(struct po7_data *data, int fan)
 		hi = again;
 		lo = __po7_ec_read(data, reg_tach_lo[fan]);
 	}
-	mutex_unlock(&data->lock);
 
 	return (hi << 8) | lo;
+}
+
+/* A channel entered manual mode or got a new setpoint: rewrite from now on. */
+static void po7_kick_reassert(struct po7_data *data)
+{
+	mod_delayed_work(system_wq, &data->reassert,
+			 msecs_to_jiffies(PO7_REASSERT_MS));
 }
 
 /*
@@ -311,8 +315,7 @@ static int po7_write(struct device *dev, enum hwmon_sensor_types type, u32 attr,
 		 */
 		WRITE_ONCE(data->pwm_target[channel], val);
 		po7_ec_write(data, reg_pwm[channel], val);
-		mod_delayed_work(system_wq, &data->reassert,
-				 msecs_to_jiffies(PO7_REASSERT_MS));
+		po7_kick_reassert(data);
 		return 0;
 
 	case hwmon_pwm_enable:
@@ -329,8 +332,7 @@ static int po7_write(struct device *dev, enum hwmon_sensor_types type, u32 attr,
 				return 0;
 			WRITE_ONCE(data->pwm_target[channel],
 				   po7_ec_read(data, reg_pwm[channel]));
-			mod_delayed_work(system_wq, &data->reassert,
-					 msecs_to_jiffies(PO7_REASSERT_MS));
+			po7_kick_reassert(data);
 		} else if (val == 2) {
 			/*
 			 * Stop rewriting. The firmware walks the channel back
@@ -381,8 +383,8 @@ static const struct hwmon_chip_info po7_chip_info = {
  */
 static int po7_find_ec(unsigned short *base)
 {
-	unsigned int devid, addr;
-	int active;
+	unsigned int devid, addr = 0;
+	int active = 0;
 
 	if (!request_muxed_region(SIO_PORT, 2, KBUILD_MODNAME))
 		return -EBUSY;
@@ -391,20 +393,20 @@ static int po7_find_ec(unsigned short *base)
 	devid = (superio_inb(SIO_REG_DEVID_HI) << 8) |
 		 superio_inb(SIO_REG_DEVID_LO);
 
-	if (devid != SIO_CHIP_ID) {
-		superio_exit();
-		release_region(SIO_PORT, 2);
-		pr_info("no IT8637E at 0x%02x (read 0x%04x)\n", SIO_PORT, devid);
-		return -ENODEV;
+	/* Nothing past the ID is touched on a chip that is not ours. */
+	if (devid == SIO_CHIP_ID) {
+		superio_outb(SIO_REG_LDN, SIO_LDN_EC);
+		active = superio_inb(SIO_REG_ACTIVATE) & 1;
+		addr = (superio_inb(SIO_REG_BASE_HI) << 8) |
+			superio_inb(SIO_REG_BASE_LO);
 	}
-
-	superio_outb(SIO_REG_LDN, SIO_LDN_EC);
-	active = superio_inb(SIO_REG_ACTIVATE) & 1;
-	addr = (superio_inb(SIO_REG_BASE_HI) << 8) |
-		superio_inb(SIO_REG_BASE_LO);
 	superio_exit();
 	release_region(SIO_PORT, 2);
 
+	if (devid != SIO_CHIP_ID) {
+		pr_info("no IT8637E at 0x%02x (read 0x%04x)\n", SIO_PORT, devid);
+		return -ENODEV;
+	}
 	if (!active) {
 		pr_err("Environment Controller is not enabled\n");
 		return -ENODEV;
