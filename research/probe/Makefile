@@ -26,7 +26,7 @@ else
 
 all:
 	@set -e; \
-	stage=$$(mktemp -d /tmp/po7-probe.XXXXXXXX); \
+	stage=$$(mktemp -d "$${TMPDIR:-/tmp}/po7-probe.XXXXXXXX"); \
 	trap 'rm -rf "$$stage"' EXIT; \
 	echo "  path contains a space, staging the build in $$stage"; \
 	cp "$(SRCDIR)/po7probe.c" "$(SRCDIR)/Makefile" "$$stage/"; \

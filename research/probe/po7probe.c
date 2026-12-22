@@ -127,6 +127,7 @@ static DEFINE_MUTEX(po7_lock);
  * six times over.
  */
 static char *po7_last[PO7_NUM_IFACES];
+static struct dentry *po7_file[PO7_NUM_IFACES];
 
 /*
  * The read methods of the gaming interface, and the only ones reachable
@@ -458,12 +459,25 @@ static void po7_bind(enum po7_iface iface, struct wmi_device *wdev)
 {
 	char name[16];
 
+	guard(mutex)(&po7_lock);
+
 	po7_wdev[iface] = wdev;
 
-	po7_last[iface] = kzalloc(PO7_TEXT_LEN, GFP_KERNEL);
-	if (!po7_last[iface])
+	/*
+	 * A device can be unbound and bound again through sysfs while the
+	 * module stays loaded. The buffer and the debugfs file outlive the
+	 * binding, so they are set up once: allocating again would leak the
+	 * first buffer, and a second file of the same name is refused.
+	 */
+	if (po7_file[iface])
 		return;
-	scnprintf(po7_last[iface], PO7_TEXT_LEN, "no call yet\n");
+
+	if (!po7_last[iface]) {
+		po7_last[iface] = kzalloc(PO7_TEXT_LEN, GFP_KERNEL);
+		if (!po7_last[iface])
+			return;
+		scnprintf(po7_last[iface], PO7_TEXT_LEN, "no call yet\n");
+	}
 
 	if (!po7_debugfs)
 		po7_debugfs = debugfs_create_dir("po7probe", NULL);
@@ -474,8 +488,13 @@ static void po7_bind(enum po7_iface iface, struct wmi_device *wdev)
 	else
 		scnprintf(name, sizeof(name), "call_%s", po7_iface_name[iface]);
 
-	debugfs_create_file(name, 0600, po7_debugfs,
-			    (void *)(uintptr_t)iface, &po7_call_fops);
+	po7_file[iface] = debugfs_create_file(name, 0600, po7_debugfs,
+					      (void *)(uintptr_t)iface,
+					      &po7_call_fops);
+	if (IS_ERR(po7_file[iface])) {
+		po7_file[iface] = NULL;
+		return;
+	}
 
 	pr_info("po7probe: %s bound -> /sys/kernel/debug/po7probe/%s\n",
 		po7_iface_name[iface], name);
@@ -562,13 +581,13 @@ static int __init po7probe_init(void)
 
 	if (!dmi_check_system(po7_dmi_table)) {
 		if (!ignore_dmi) {
-			pr_info("not a Predator PO7-640 (%s %s); refusing to load. "
+			pr_info("po7probe: not a Predator PO7-640 (%s %s); refusing to load. "
 				"Load with ignore_dmi=1 to override.\n",
 				dmi_get_system_info(DMI_SYS_VENDOR) ?: "?",
 				dmi_get_system_info(DMI_PRODUCT_NAME) ?: "?");
 			return -ENODEV;
 		}
-		pr_warn("board is not a PO7-640 and ignore_dmi=1 was given; "
+		pr_warn("po7probe: board is not a PO7-640 and ignore_dmi=1 was given; "
 			"these method IDs mean different things elsewhere\n");
 	}
 
@@ -595,6 +614,7 @@ static void __exit po7probe_exit(void)
 	po7_debugfs = NULL;
 
 	for (i = 0; i < PO7_NUM_IFACES; i++) {
+		po7_file[i] = NULL;
 		kfree(po7_last[i]);
 		po7_last[i] = NULL;
 	}
@@ -605,5 +625,6 @@ static void __exit po7probe_exit(void)
 module_init(po7probe_init);
 module_exit(po7probe_exit);
 
+MODULE_AUTHOR("arn-c0de <arn-c0de@protonmail.com>");
 MODULE_DESCRIPTION("Exploration of the Acer WMI interfaces (Predator Orion PO7-640)");
 MODULE_LICENSE("GPL");
