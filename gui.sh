@@ -104,8 +104,11 @@ for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
 do
 	eval "value=\${$var:-}"
 	if [ -n "$value" ]; then
-		set -- "$var=$value" "$@"
+		set -- "$@" --session-env "$var=$value"
 	fi
 done
 
-exec pkexec env "$@"
+# pkexec runs the binary itself, not 'env': the program checks each variable
+# it is handed, and polkit authorises this one program rather than a generic
+# tool that would set anything for anyone.
+exec pkexec "$@"

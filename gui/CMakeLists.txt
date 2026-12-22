@@ -15,6 +15,7 @@ add_executable(po7cc
 	src/main.cpp
 	src/mainwindow.cpp
 	src/hardware.cpp
+	src/sessionenv.cpp
 	src/settings.cpp
 	src/zoneview.cpp
 )
@@ -45,6 +46,8 @@ configure_file(po7cc-restore.service.in
 	${CMAKE_CURRENT_BINARY_DIR}/po7cc-restore.service @ONLY)
 configure_file(po7cc-led-off.service.in
 	${CMAKE_CURRENT_BINARY_DIR}/po7cc-led-off.service @ONLY)
+configure_file(io.github.arn_c0de.po7cc.policy.in
+	${CMAKE_CURRENT_BINARY_DIR}/io.github.arn_c0de.po7cc.policy @ONLY)
 
 install(TARGETS po7cc RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(PROGRAMS ${CMAKE_CURRENT_BINARY_DIR}/po7cc-launcher
@@ -58,3 +61,30 @@ install(FILES ${CMAKE_CURRENT_BINARY_DIR}/po7cc-restore.service
 	DESTINATION lib/systemd/system)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/po7cc-led-off.service
 	DESTINATION lib/systemd/system)
+
+# polkit reads actions from /usr/share and, in newer releases, /usr/local/share.
+# Where it does not look, pkexec simply uses its generic action.
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/io.github.arn_c0de.po7cc.policy
+	DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/polkit-1/actions)
+
+# Hardware-free tests of the logic that decides what is written to the
+# machine. They need Qt's test module; without it they are skipped.
+include(CTest)
+if(BUILD_TESTING)
+	find_package(Qt6 QUIET COMPONENTS Test)
+	if(Qt6Test_FOUND)
+		add_executable(po7cc-tests
+			tests/test_po7cc.cpp
+			src/hardware.cpp
+			src/sessionenv.cpp
+			src/settings.cpp
+		)
+		target_include_directories(po7cc-tests PRIVATE src)
+		target_link_libraries(po7cc-tests PRIVATE Qt6::Gui Qt6::Test)
+		add_test(NAME po7cc-tests COMMAND po7cc-tests)
+		set_tests_properties(po7cc-tests PROPERTIES
+			ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+	else()
+		message(STATUS "Qt6::Test not found, po7cc tests are not built")
+	endif()
+endif()
