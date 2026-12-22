@@ -66,8 +66,15 @@ static void on_signal(int sig)
 
 int main(int argc, char **argv)
 {
-	unsigned int interval_ms = (argc > 1) ? (unsigned int)atoi(argv[1]) : 1000;
+	int interval_ms = 1000;
 	unsigned long iteration = 0;
+
+	/* A zero or negative interval would spin on the ports without pause. */
+	if (argc > 2 || (argc > 1 && (po7_parse_int(argv[1], &interval_ms) ||
+				      interval_ms < 10 || interval_ms > 600000))) {
+		fprintf(stderr, "usage: ecmon [interval in ms, 10 to 600000]\n");
+		return 1;
+	}
 
 	/* Not strict: this tool only reads, so a different chip is tolerated. */
 	if (po7_ec_init("ecmon", 0))
@@ -76,7 +83,7 @@ int main(int argc, char **argv)
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
 
-	printf("ecmon - EC at 0x%04x, sampling every %u ms, Ctrl-C to stop\n\n",
+	printf("ecmon - EC at 0x%04x, sampling every %d ms, Ctrl-C to stop\n\n",
 	       po7_ec_base, interval_ms);
 
 	while (!stop) {
@@ -112,7 +119,7 @@ int main(int argc, char **argv)
 
 		printf("\n");
 		fflush(stdout);
-		sleep_ms(interval_ms);
+		sleep_ms((unsigned int)interval_ms);
 	}
 
 	printf("\nstopped\n");
