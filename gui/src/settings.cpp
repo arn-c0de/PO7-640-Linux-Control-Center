@@ -50,6 +50,8 @@ Settings Settings::acerDefaults()
 	for (int channel = 1; channel <= FanController::ChannelCount; ++channel)
 		settings.m_fans[channel].automatic = true;
 
+	settings.m_hasLighting = true;
+	settings.m_hasFans = true;
 	return settings;
 }
 
@@ -58,9 +60,17 @@ Settings Settings::fromHardware(LedController &led, FanController &fans)
 	Settings settings;
 
 	if (led.available()) {
+		/* All or nothing: one unreadable zone makes the half unknown. */
+		settings.m_hasLighting = true;
+
 		for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 			const ZoneState state = led.readState(zone);
 			ZoneSetting &z = settings.m_zones[zone];
+
+			if (!state.valid) {
+				settings.m_hasLighting = false;
+				break;
+			}
 
 			z.on       = state.on;
 			z.effect   = state.effect;
@@ -72,6 +82,8 @@ Settings Settings::fromHardware(LedController &led, FanController &fans)
 	}
 
 	if (fans.available()) {
+		settings.m_hasFans = true;
+
 		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
 			FanSetting &f = settings.m_fans[channel];
 			const int percent = fans.percent(channel);
@@ -92,8 +104,20 @@ bool Settings::load(const QString &path)
 
 	QSettings ini(path, QSettings::IniFormat);
 
+	/* Unreadable or not an INI file: treat it like a missing one. */
+	if (ini.status() != QSettings::NoError)
+		return false;
+
 	m_applyAtStartup = ini.value(QStringLiteral("general/applyAtStartup"),
 				     false).toBool();
+
+	/*
+	 * Files written before these keys existed describe both halves as far
+	 * as anyone can tell, so a missing key means "captured".
+	 */
+	m_hasLighting = ini.value(QStringLiteral("general/hasLighting"),
+				  true).toBool();
+	m_hasFans = ini.value(QStringLiteral("general/hasFans"), true).toBool();
 	m_allowLowSpeed = ini.value(QStringLiteral("general/allowLowSpeed"),
 				    false).toBool();
 
@@ -107,7 +131,11 @@ bool Settings::load(const QString &path)
 		ini.beginGroup(QStringLiteral("zone%1").arg(zone));
 		ZoneSetting &z = m_zones[zone];
 
-		z.name     = ini.value(QStringLiteral("name"), z.name).toString();
+		const QString name = ini.value(QStringLiteral("name"), z.name)
+					     .toString().simplified();
+		if (!name.isEmpty())
+			z.name = name.left(MaxNameLength);
+
 		z.on       = ini.value(QStringLiteral("on"), z.on).toBool();
 		z.effect   = qBound(0, ini.value(QStringLiteral("effect"),
 						 z.effect).toInt(),
@@ -141,7 +169,12 @@ bool Settings::load(const QString &path)
 
 bool Settings::save(const QString &path, QString *error) const
 {
-	QDir().mkpath(QFileInfo(path).absolutePath());
+	if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+		if (error)
+			*error = QObject::tr("cannot create the directory for %1 "
+					     "(run as root)").arg(path);
+		return false;
+	}
 
 	QSettings ini(path, QSettings::IniFormat);
 
@@ -156,6 +189,8 @@ bool Settings::save(const QString &path, QString *error) const
 	ini.clear();
 	ini.setValue(QStringLiteral("general/applyAtStartup"), m_applyAtStartup);
 	ini.setValue(QStringLiteral("general/allowLowSpeed"), m_allowLowSpeed);
+	ini.setValue(QStringLiteral("general/hasLighting"), m_hasLighting);
+	ini.setValue(QStringLiteral("general/hasFans"), m_hasFans);
 
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 		ini.beginGroup(QStringLiteral("zone%1").arg(zone));
@@ -194,7 +229,7 @@ bool Settings::applyTo(LedController &led, FanController &fans, QString *error) 
 {
 	bool ok = true;
 
-	if (led.available()) {
+	if (m_hasLighting && led.available()) {
 		for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 			const ZoneSetting &z = m_zones[zone];
 
@@ -214,7 +249,7 @@ bool Settings::applyTo(LedController &led, FanController &fans, QString *error) 
 		}
 	}
 
-	if (fans.available()) {
+	if (m_hasFans && fans.available()) {
 		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
 			const FanSetting &f = m_fans[channel];
 			/*
@@ -234,4 +269,28 @@ bool Settings::applyTo(LedController &led, FanController &fans, QString *error) 
 	}
 
 	return ok;
+}
+
+bool Settings::adoptMissing(const Settings &other)
+{
+	bool changed = false;
+
+	if (!m_hasLighting && other.m_hasLighting) {
+		for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
+			const QString name = m_zones[zone].name;
+			m_zones[zone] = other.m_zones[zone];
+			m_zones[zone].name = name;
+		}
+		m_hasLighting = true;
+		changed = true;
+	}
+
+	if (!m_hasFans && other.m_hasFans) {
+		for (int channel = 1; channel <= FanController::ChannelCount; ++channel)
+			m_fans[channel] = other.m_fans[channel];
+		m_hasFans = true;
+		changed = true;
+	}
+
+	return changed;
 }

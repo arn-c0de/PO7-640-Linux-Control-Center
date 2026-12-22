@@ -75,6 +75,21 @@ public:
 
 	FanController();
 
+	/*
+	 * Percent and the 8-bit duty the driver takes, rounded to nearest in
+	 * both directions so a value survives the round trip. Truncating lost
+	 * a step each time: 50 % was written as 127 and read back as 49 %.
+	 */
+	static int percentToPwm(int percent);
+	static int pwmToPercent(long pwm);
+
+	/*
+	 * Looks the hwmon directory up again when the known one is gone. The
+	 * number in hwmonN is handed out at load time, so reloading the module
+	 * while the program runs moves the device somewhere else.
+	 */
+	bool refresh();
+
 	bool available() const { return !m_path.isEmpty(); }
 	QString path() const { return m_path; }
 
@@ -90,6 +105,7 @@ public:
 	QString lastError() const { return m_error; }
 
 private:
+	bool locate();
 	bool readAttr(const QString &attr, long *value);
 	bool writeAttr(const QString &attr, long value);
 
