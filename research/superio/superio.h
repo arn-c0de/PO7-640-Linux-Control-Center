@@ -96,6 +96,11 @@ static inline void ec_write(int reg, int val)
  * Check privileges, identify the chip and set po7_ec_base.
  * Prints a message and fails if anything is off.
  *
+ * Refuses while predator_orion is loaded, for reading tools too: every access
+ * selects a register through the shared index port, and the driver's mutex
+ * does not cover user space. An index written here between the driver's index
+ * and data write would send its PWM value to the register selected here.
+ *
  * strict = 0 tolerates a different chip (read-only exploration only),
  * strict = 1 requires exactly SIO_EXPECTED_ID, so no tool ever writes to
  * hardware whose register layout we have not verified.
@@ -107,6 +112,14 @@ static inline int po7_ec_init(const char *tool, int strict)
 
 	if (geteuid() != 0) {
 		fprintf(stderr, "%s: needs root for port I/O\n", tool);
+		return -1;
+	}
+
+	if (!access("/sys/module/predator_orion", F_OK)) {
+		fprintf(stderr,
+			"%s: predator_orion is loaded and uses the same ports.\n"
+			"       Unload it first:  sudo modprobe -r predator_orion\n",
+			tool);
 		return -1;
 	}
 

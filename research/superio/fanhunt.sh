@@ -31,7 +31,7 @@ case $LOAD_SECONDS in
 		exit 1 ;;
 esac
 [ -x ./ecdump ] || { echo "fanhunt: ecdump missing, run make first" >&2; exit 1; }
-D=$(mktemp -d)
+D=$(mktemp -d) || exit 1
 trap 'rm -rf "$D"; jobs -p | xargs -r kill 2>/dev/null' EXIT
 
 echo "== idle samples (3x, 3s apart) =="
@@ -57,7 +57,7 @@ for t in $(seq 10 10 "$LOAD_SECONDS"); do
 done
 echo
 
-./ecdump -r > "$D/load.txt"
+./ecdump -r > "$D/load.txt" || exit 1
 wait 2>/dev/null
 
 echo

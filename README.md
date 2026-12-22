@@ -329,7 +329,9 @@ research/   probe/             WMI exploration as a kernel module
 ### Research tools
 
 Everything under `research/` is analysis scaffolding, **not** installed by
-`make install`. All read-only except where noted:
+`make install`. All read-only except where noted. The `superio/` tools other
+than `sioid` refuse to run while `predator_orion` is loaded, because both would
+use the same EC ports: `sudo modprobe -r predator_orion` first.
 
 | Tool | Purpose |
 |---|---|

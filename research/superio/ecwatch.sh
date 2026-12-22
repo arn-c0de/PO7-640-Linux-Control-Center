@@ -27,12 +27,12 @@ GAP=$(awk -v ms="$GAP_MS" 'BEGIN { printf "%.3f", ms / 1000 }')
 [ "$(id -u)" -eq 0 ] || { echo "ecwatch: needs root" >&2; exit 1; }
 [ -x ./ecdump ] || { echo "ecwatch: ecdump missing, run make first" >&2; exit 1; }
 
-D=$(mktemp -d)
+D=$(mktemp -d) || exit 1
 trap 'rm -rf "$D"' EXIT
 
 echo "Taking $N samples ${GAP_MS} ms apart ..."
 for i in $(seq "$N"); do
-	./ecdump -r > "$D/s$i.txt"
+	./ecdump -r > "$D/s$i.txt" || exit 1
 	sleep "$GAP"
 done
 
