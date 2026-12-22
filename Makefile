@@ -25,6 +25,14 @@ DKMS_SRC  := /usr/src/$(DKMS_NAME)-$(DKMS_VER)
 # version change does not leave the old build registered next to the new one.
 DKMS_ALL_VERS = dkms status -m $(DKMS_NAME) | sed -n 's|^[^/]*/\([^,:]*\)[,:].*|\1|p' | sort -u
 
+# The part every kind of installation shares: the CLI, and loading the module
+# at boot.
+define INSTALL_COMMON
+	install -Dm755 tools/po7ctl "$(DESTDIR)$(PREFIX)/bin/po7ctl"
+	install -d "$(DESTDIR)/etc/modules-load.d"
+	printf '%s\n' predator_orion > "$(DESTDIR)/etc/modules-load.d/predator-orion.conf"
+endef
+
 all: kernel tools
 
 kernel:
@@ -41,11 +49,9 @@ install: tools
 	@command -v dkms >/dev/null || { \
 		echo "dkms is missing: sudo apt install dkms"; exit 1; }
 	install -d "$(DESTDIR)$(DKMS_SRC)"
-	install -m644 kernel/predator_orion.c kernel/Makefile kernel/dkms.conf \
+	install -m644 kernel/predator_orion.c kernel/Kbuild kernel/dkms.conf \
 		"$(DESTDIR)$(DKMS_SRC)/"
-	install -Dm755 tools/po7ctl "$(DESTDIR)$(PREFIX)/bin/po7ctl"
-	install -d "$(DESTDIR)/etc/modules-load.d"
-	printf '%s\n' predator_orion > "$(DESTDIR)/etc/modules-load.d/predator-orion.conf"
+	$(INSTALL_COMMON)
 	@# With DESTDIR set we are staging for a package: register nothing, the
 	@# dkms trigger of the package does that on the target machine.
 	@[ -z "$(DESTDIR)" ] || exit 0; \
@@ -73,9 +79,7 @@ install: tools
 # for machines without DKMS; it does not survive a kernel update.
 install-static: all
 	install -Dm644 kernel/predator_orion.ko "$(DESTDIR)$(MODDIR)/predator_orion.ko"
-	install -Dm755 tools/po7ctl "$(DESTDIR)$(PREFIX)/bin/po7ctl"
-	install -d "$(DESTDIR)/etc/modules-load.d"
-	printf '%s\n' predator_orion > "$(DESTDIR)/etc/modules-load.d/predator-orion.conf"
+	$(INSTALL_COMMON)
 	@if [ -z "$(DESTDIR)" ]; then depmod -a "$(KVER)"; fi
 	@echo
 	@echo "Installed. Load the module now:  sudo modprobe predator_orion"
@@ -148,8 +152,15 @@ check: tools
 	@for f in gui.sh gui/po7cc-launcher.in tools/test-po7ctl.sh \
 		packaging/stage.sh packaging/debian/build-deb.sh; do \
 		sh -n "$$f" || exit 1; done
-	@for f in research/led/*.sh research/probe/*.sh research/superio/*.sh; do \
+	@for f in research/*.sh research/led/*.sh research/probe/*.sh \
+		research/superio/*.sh; do \
 		bash -n "$$f" || exit 1; done
+	@# The AUR recipe has to spell its version out; everything else reads it
+	@# from the DKMS recipe.
+	@pkgver=$$(sed -n 's/^pkgver=//p' packaging/arch/PKGBUILD); \
+	[ "$$pkgver" = "$(DKMS_VER)" ] || { \
+		echo "packaging/arch/PKGBUILD has pkgver=$$pkgver, $(DKMS_CONF) has $(DKMS_VER)"; \
+		exit 1; }
 	tools/test-po7ctl.sh
 	cd research/led && ./test-po7-led.sh
 

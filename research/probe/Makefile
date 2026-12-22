@@ -1,48 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com>
-obj-m += po7probe.o
+MODULE      := po7probe
+EXTRA_CLEAN := *.log
+include ../../mk/kmod.mk
 
-KDIR   ?= /lib/modules/$(shell uname -r)/build
-SRCDIR := $(CURDIR)
-
-# Kbuild passes M= on unquoted, so it cannot build in a directory whose path
-# contains a space. Stage the sources somewhere without one and copy the
-# module back. Same reasoning as in kernel/Makefile.
-DKMS_NAME := po7probe
-DKMS_VER  := 1.0
+# Name and version come from the DKMS recipe, so the two cannot drift apart.
+DKMS_NAME := $(shell sed -n 's/^PACKAGE_NAME="\(.*\)"/\1/p' dkms.conf)
+DKMS_VER  := $(shell sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' dkms.conf)
 DKMS_ID   := $(DKMS_NAME)/$(DKMS_VER)
 DKMS_SRC  := /usr/src/$(DKMS_NAME)-$(DKMS_VER)
-
-ifeq ($(words $(SRCDIR)),1)
-
-all:
-	$(MAKE) -C $(KDIR) M=$(SRCDIR) modules
-
-clean:
-	$(MAKE) -C $(KDIR) M=$(SRCDIR) clean
-	rm -f *.log
-
-else
-
-all:
-	@set -e; \
-	stage=$$(mktemp -d "$${TMPDIR:-/tmp}/po7-probe.XXXXXXXX"); \
-	trap 'rm -rf "$$stage"' EXIT; \
-	echo "  path contains a space, staging the build in $$stage"; \
-	cp "$(SRCDIR)/po7probe.c" "$(SRCDIR)/Makefile" "$$stage/"; \
-	$(MAKE) -C $(KDIR) M="$$stage" modules; \
-	cp "$$stage/po7probe.ko" "$(SRCDIR)/po7probe.ko"
-
-clean:
-	@rm -f "$(SRCDIR)/po7probe.ko" "$(SRCDIR)/po7probe.o" \
-	       "$(SRCDIR)/po7probe.mod" "$(SRCDIR)/po7probe.mod.c" \
-	       "$(SRCDIR)/po7probe.mod.o" "$(SRCDIR)/modules.order" \
-	       "$(SRCDIR)/Module.symvers" "$(SRCDIR)"/.po7probe.* \
-	       "$(SRCDIR)"/.modules.order.cmd "$(SRCDIR)"/.Module.symvers.cmd \
-	       "$(SRCDIR)"/..module-common.o.cmd "$(SRCDIR)"/.module-common.o \
-	       "$(SRCDIR)"/*.log
-
-endif
 
 # One-shot read sweep: load, log, unload again.
 run: all
@@ -68,21 +34,26 @@ load-rw: all
 	@echo "--> WRITE ACCESS ENABLED on /sys/kernel/debug/po7probe/call"
 
 # Install once; DKMS rebuilds the probe after kernel updates. The module
-# loader applies the same parameters as load-rw at every boot.
+# loader applies the same parameters as load-rw at every boot, restricted to
+# the LED calls the GUI needs.
+#
+# With DESTDIR set this stages for a package (packaging/stage.sh): the files
+# are put in place and nothing is registered, the package does that on the
+# target machine.
 install-rw:
-	@command -v dkms >/dev/null || { echo "dkms is missing: sudo apt install dkms"; exit 1; }
-	@set -e; \
-	if dkms status -m $(DKMS_NAME) -v $(DKMS_VER) | grep -q .; then \
-		dkms remove $(DKMS_ID) --all; \
-	fi; \
-	install -d "$(DKMS_SRC)"; \
-	install -m644 po7probe.c Makefile dkms.conf "$(DKMS_SRC)/"; \
-	dkms add $(DKMS_ID); \
-	dkms install $(DKMS_ID) -k "$(shell uname -r)"; \
-	install -d /etc/modprobe.d /etc/modules-load.d; \
-	printf '%s\n' 'options po7probe sweep=0 allow_write=1 led_only=1' > /etc/modprobe.d/po7probe.conf; \
-	printf '%s\n' po7probe > /etc/modules-load.d/po7probe.conf
-	@echo "--> po7probe will load with write access at every boot"
+	@[ -n "$(DESTDIR)" ] || command -v dkms >/dev/null || { \
+		echo "dkms is missing: sudo apt install dkms"; exit 1; }
+	@[ -n "$(DESTDIR)" ] || ! dkms status -m $(DKMS_NAME) -v $(DKMS_VER) | grep -q . || \
+		dkms remove $(DKMS_ID) --all
+	install -d "$(DESTDIR)$(DKMS_SRC)"
+	install -m644 po7probe.c Kbuild dkms.conf "$(DESTDIR)$(DKMS_SRC)/"
+	install -d "$(DESTDIR)/etc/modprobe.d" "$(DESTDIR)/etc/modules-load.d"
+	printf '%s\n' 'options po7probe sweep=0 allow_write=1 led_only=1' > "$(DESTDIR)/etc/modprobe.d/po7probe.conf"
+	printf '%s\n' po7probe > "$(DESTDIR)/etc/modules-load.d/po7probe.conf"
+	@[ -n "$(DESTDIR)" ] || { set -e; \
+		dkms add $(DKMS_ID); \
+		dkms install $(DKMS_ID) -k "$(shell uname -r)"; \
+		echo "--> po7probe will load with write access at every boot"; }
 
 uninstall-rw:
 	rm -f /etc/modules-load.d/po7probe.conf /etc/modprobe.d/po7probe.conf
@@ -91,7 +62,4 @@ uninstall-rw:
 	fi
 	rm -rf "$(DKMS_SRC)"
 
-unload:
-	-rmmod po7probe 2>/dev/null
-
-.PHONY: all clean run load load-rw install-rw uninstall-rw unload
+.PHONY: run load load-rw install-rw uninstall-rw
