@@ -73,6 +73,10 @@ POSTINST
 cat > "$pkg/DEBIAN/prerm" <<PRERM
 #!/bin/sh
 set -e
+# Enabled units would otherwise stay behind as dangling symlinks.
+if [ "\$1" = remove ] && command -v systemctl >/dev/null; then
+	systemctl disable po7cc-restore.service po7cc-led-off.service 2>/dev/null || true
+fi
 if [ "\$1" = remove ] || [ "\$1" = upgrade ]; then
 	modprobe -r po7probe 2>/dev/null || true
 	modprobe -r predator_orion 2>/dev/null || true

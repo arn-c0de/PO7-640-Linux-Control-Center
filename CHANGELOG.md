@@ -27,6 +27,10 @@ All notable changes to this project are listed here.
   instead of only the first match; `po7ctl fan` rejects unknown arguments;
   unknown commands are reported without needing the module.
 - Module builds in a path with a space stage in `$TMPDIR` when it is set.
+- `predator_orion`: writing `1` to `pwmN_enable` on a channel that is already
+  in manual mode keeps its setpoint instead of adopting the drifted reading.
+- Removing the Debian package or running `make uninstall` disables the
+  systemd units instead of leaving dangling symlinks.
 
 ### Security
 
@@ -42,8 +46,12 @@ All notable changes to this project are listed here.
 - `po7ctl` and `po7cc` are built as PIE with full RELRO and stack protector;
   the Makefiles honour `CFLAGS`, `CPPFLAGS` and `LDFLAGS` from the caller.
 - The research tools that write to the EC parse their arguments strictly.
-- CI: the checkout token is not persisted, the release workflow is read-only
-  apart from the upload job, and jobs have a timeout.
+- `ecwatch.sh` no longer pastes its interval argument into an awk program,
+  which ran arbitrary commands as root; `ledmap.sh`, `ledsweep.sh` and
+  `fanhunt.sh` validate their arguments as well.
+- CI: actions are pinned to a commit, the checkout token is not persisted,
+  the release workflow is read-only apart from the upload job, and jobs have
+  a timeout.
 
 ### Added
 
