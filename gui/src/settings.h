@@ -52,7 +52,27 @@ public:
 	bool save(const QString &path, QString *error = nullptr) const;
 	static bool exists(const QString &path);
 
-	/* Writes every zone and fan channel back to the hardware. */
+	/*
+	 * Which halves of this object describe something real. A snapshot
+	 * taken while the probe or the driver was missing knows nothing about
+	 * that half; its zones would still read "off, effect 0", and applying
+	 * them would switch the lighting off instead of restoring anything.
+	 * applyTo() therefore leaves a half that was never captured alone.
+	 */
+	bool hasLighting() const { return m_hasLighting; }
+	bool hasFans() const { return m_hasFans; }
+
+	/*
+	 * Fills in the halves this object lacks from another one, typically a
+	 * fresh fromHardware() snapshot. Zone names are kept. Returns true
+	 * when something was taken over.
+	 */
+	bool adoptMissing(const Settings &other);
+
+	/* Zone names are user text; kept short enough to fit under a dot. */
+	static constexpr int MaxNameLength = 40;
+
+	/* Writes every captured zone and fan channel back to the hardware. */
 	bool applyTo(LedController &led, FanController &fans, QString *error) const;
 
 	ZoneSetting &zone(int index) { return m_zones[index]; }
@@ -82,4 +102,6 @@ private:
 	QVector<FanSetting> m_fans;      /* index 0 unused, channels are 1-based */
 	bool m_applyAtStartup = false;
 	bool m_allowLowSpeed = false;
+	bool m_hasLighting = false;
+	bool m_hasFans = false;
 };

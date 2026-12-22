@@ -179,8 +179,15 @@ static QVector<int> parseOutBytes(const QString &reply)
 	for (const QString &part : parts) {
 		bool ok = false;
 		const int value = part.toInt(&ok, 16);
-		if (ok)
-			bytes.append(value);
+
+		/*
+		 * Anything that is not one byte means the reply is not in the
+		 * format assumed here. Dropping just that token would shift
+		 * every later field by one, so the whole reply is discarded.
+		 */
+		if (!ok || value < 0 || value > 0xff)
+			return QVector<int>();
+		bytes.append(value);
 	}
 	return bytes;
 }
@@ -285,23 +292,52 @@ void LedController::normalizeEffect(int effect, int *speed, int *duration, int *
 	*type     = qBound(0, *type, 255);
 }
 
+static bool isOurHwmon(const QString &dir)
+{
+	QFile name(dir + QStringLiteral("/name"));
+	if (!name.open(QIODevice::ReadOnly))
+		return false;
+	return QString::fromLatin1(name.readAll()).trimmed() ==
+	       QStringLiteral("predator_orion");
+}
+
 FanController::FanController()
+{
+	locate();
+}
+
+bool FanController::locate()
 {
 	const QString root = QStringLiteral("/sys/class/hwmon");
 	const QStringList entries =
 		QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
 
+	m_path.clear();
 	for (const QString &entry : entries) {
-		QFile name(root + QLatin1Char('/') + entry + QStringLiteral("/name"));
-		if (!name.open(QIODevice::ReadOnly))
-			continue;
-		const QString value = QString::fromLatin1(name.readAll()).trimmed();
-		name.close();
-		if (value == QStringLiteral("predator_orion")) {
-			m_path = root + QLatin1Char('/') + entry;
-			return;
+		const QString dir = root + QLatin1Char('/') + entry;
+		if (isOurHwmon(dir)) {
+			m_path = dir;
+			return true;
 		}
 	}
+	return false;
+}
+
+bool FanController::refresh()
+{
+	if (!m_path.isEmpty() && isOurHwmon(m_path))
+		return true;
+	return locate();
+}
+
+int FanController::percentToPwm(int percent)
+{
+	return (qBound(0, percent, 100) * 255 + 50) / 100;
+}
+
+int FanController::pwmToPercent(long pwm)
+{
+	return int((qBound(0L, pwm, 255L) * 100 + 127) / 255);
 }
 
 bool FanController::readAttr(const QString &attr, long *value)
@@ -358,7 +394,7 @@ int FanController::percent(int channel)
 	long value = 0;
 	if (!readAttr(QStringLiteral("pwm%1").arg(channel), &value))
 		return -1;
-	return int((value * 100) / 255);
+	return pwmToPercent(value);
 }
 
 bool FanController::isAuto(int channel)
@@ -380,8 +416,8 @@ double FanController::temperature(int index)
 /* Writing pwmN implicitly takes the channel into manual mode. */
 bool FanController::setPercent(int channel, int percent)
 {
-	const long pwm = (qBound(0, percent, 100) * 255) / 100;
-	return writeAttr(QStringLiteral("pwm%1").arg(channel), pwm);
+	return writeAttr(QStringLiteral("pwm%1").arg(channel),
+			 percentToPwm(percent));
 }
 
 bool FanController::setAuto(int channel)

@@ -21,6 +21,16 @@ add_executable(po7cc
 
 target_link_libraries(po7cc PRIVATE Qt6::Widgets)
 
+# The program runs as root, so build it the way distributions harden their
+# own binaries even when it is compiled by hand.
+include(CheckPIESupported)
+check_pie_supported()
+set_target_properties(po7cc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(po7cc PRIVATE -Wall -Wextra -fstack-protector-strong)
+	target_link_options(po7cc PRIVATE -Wl,-z,relro,-z,now)
+endif()
+
 # Single source of the version: the project() line above.
 target_compile_definitions(po7cc PRIVATE PO7CC_VERSION="${PROJECT_VERSION}")
 

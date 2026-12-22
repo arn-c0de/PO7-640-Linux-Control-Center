@@ -19,7 +19,7 @@
 #include "mainwindow.h"
 #include "settings.h"
 
-static int restoreSavedSettings()
+static int restoreSavedSettings(bool force)
 {
 	QTextStream err(stderr);
 
@@ -30,11 +30,24 @@ static int restoreSavedSettings()
 		return 1;
 	}
 
+	/*
+	 * The unit is enabled once and then left alone; whether it does
+	 * anything is the "Apply these settings at startup" switch in the
+	 * profile. Not an error, so the unit does not show up as failed.
+	 */
+	if (!force && !settings.applyAtStartup()) {
+		QTextStream(stdout)
+			<< "po7cc: applying at startup is switched off in "
+			<< Settings::configPath() << ", nothing restored "
+			   "(use --restore --force to apply anyway)\n";
+		return 0;
+	}
+
 	LedController led;
 	FanController fans;
 
 	QString why;
-	if (!led.available(&why))
+	if (settings.hasLighting() && !led.available(&why))
 		err << "po7cc: lighting skipped: " << why << "\n";
 
 	/*
@@ -44,7 +57,7 @@ static int restoreSavedSettings()
 	 * reason po7cc-restore.service exists. Without the driver there is
 	 * nothing to restore, so fail rather than let the unit report success.
 	 */
-	if (!fans.available()) {
+	if (settings.hasFans() && !fans.available()) {
 		err << "po7cc: predator_orion hwmon not found, "
 		       "no fan setpoint was restored\n";
 		return 1;
@@ -88,12 +101,17 @@ static int turnLightingOff()
 
 int main(int argc, char **argv)
 {
+	bool force = false;
+	for (int i = 1; i < argc; ++i)
+		if (!qstrcmp(argv[i], "--force"))
+			force = true;
+
 	for (int i = 1; i < argc; ++i) {
 		const QString arg = QString::fromLocal8Bit(argv[i]);
 
 		if (arg == QLatin1String("--restore")) {
 			QCoreApplication app(argc, argv);
-			return restoreSavedSettings();
+			return restoreSavedSettings(force);
 		}
 		if (arg == QLatin1String("--led-off")) {
 			QCoreApplication app(argc, argv);
@@ -105,8 +123,10 @@ int main(int argc, char **argv)
 		}
 		if (arg == QLatin1String("--help") || arg == QLatin1String("-h")) {
 			QTextStream(stdout)
-				<< "Usage: po7cc [--restore|--led-off|--version]\n"
-				<< "  --restore   apply the saved settings and exit\n"
+				<< "Usage: po7cc [--restore [--force]|--led-off|--version]\n"
+				<< "  --restore   apply the saved settings and exit, if\n"
+				<< "              'apply at startup' is switched on\n"
+				<< "  --force     with --restore: apply regardless\n"
 				<< "  --led-off   switch all chassis lighting off and exit\n"
 				<< "  --version   print the version and exit\n";
 			return 0;

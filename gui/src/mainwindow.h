@@ -65,7 +65,7 @@ private:
 	void setFanAuto(int channel, bool automatic);
 	void applySettings(const Settings &settings, const QString &what);
 	void rememberZone(int zone);
-	void rememberFan(int channel);
+	void adoptHardwareState();
 	void saveSettings();
 	void report(const QString &message, bool error = false);
 

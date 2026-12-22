@@ -58,9 +58,25 @@ MainWindow::MainWindow()
 	 * so "Restore backup" always leads back to the original behaviour.
 	 * Written once and then left alone.
 	 */
-	if (!Settings::exists(Settings::backupPath()) && (ledReady || m_fans.available())) {
+	if (ledReady || m_fans.available()) {
 		const Settings found = Settings::fromHardware(m_led, m_fans);
-		found.save(Settings::backupPath());
+		Settings backup;
+
+		/*
+		 * A backup taken while the probe or the driver was missing only
+		 * covers the other half. The missing half is added the first
+		 * time it can be read - nothing here has written to it before
+		 * that, so it is still the original state.
+		 */
+		if (!backup.load(Settings::backupPath())) {
+			if (found.hasLighting() || found.hasFans())
+				found.save(Settings::backupPath());
+		} else if (backup.adoptMissing(found)) {
+			backup.save(Settings::backupPath());
+		}
+
+		/* Same for the profile: never store a half that was not read. */
+		m_settings.adoptMissing(found);
 	}
 
 	m_applyAtStartup->setChecked(m_settings.applyAtStartup());
@@ -288,7 +304,7 @@ QWidget *MainWindow::buildFanTab()
 	auto *grid = new QGridLayout(box);
 	grid->addWidget(new QLabel(tr("Channel"), box), 0, 0);
 	grid->addWidget(new QLabel(tr("Setpoint"), box), 0, 1);
-	grid->addWidget(new QLabel(tr(""), box), 0, 2);
+	grid->addWidget(new QLabel(box), 0, 2);
 	grid->addWidget(new QLabel(tr("Live PWM"), box), 0, 3);
 	grid->addWidget(new QLabel(tr("Speed"), box), 0, 4);
 	grid->addWidget(new QLabel(tr("Firmware"), box), 0, 5);
@@ -418,7 +434,7 @@ void MainWindow::onSelectionChanged()
 	const int previous = m_effect->currentData().isValid()
 				     ? m_effect->currentData().toInt() : 0;
 	m_effect->clear();
-	for (int effect = 0; effect <= 23; ++effect) {
+	for (int effect = 0; effect <= LedController::MaxEffect; ++effect) {
 		bool all = !selection.isEmpty();
 		for (int zone : selection)
 			all = all && LedController::effectSupported(zone, effect);
@@ -438,16 +454,29 @@ void MainWindow::applyColor(const QColor &color)
 		return;
 	}
 
+	adoptHardwareState();
+
+	/*
+	 * A failure part-way leaves the earlier zones changed on the hardware,
+	 * so they are saved and redrawn either way; otherwise the profile and
+	 * the display would both show the state from before the attempt.
+	 */
+	bool ok = true;
 	for (int zone : selection) {
 		if (!m_led.setColor(zone, color)) {
-			report(m_led.lastError(), true);
-			return;
+			ok = false;
+			break;
 		}
 		m_settings.zone(zone).color = color;
 	}
+	const QString error = m_led.lastError();
+
 	saveSettings();
-	report(tr("%1 set on %2 zone(s).").arg(color.name()).arg(selection.size()));
 	refreshZones();
+	if (ok)
+		report(tr("%1 set on %2 zone(s).").arg(color.name()).arg(selection.size()));
+	else
+		report(error, true);
 }
 
 void MainWindow::chooseColor()
@@ -470,18 +499,27 @@ void MainWindow::applyEffect()
 		return;
 	}
 
+	adoptHardwareState();
+
 	const int effect = m_effect->currentData().toInt();
+	bool ok = true;
+	QString error;
 	for (int zone : selection) {
 		if (!m_led.setBehavior(zone, true, effect, m_speed->value(),
 				       m_duration->value(), m_type->value())) {
-			report(m_led.lastError(), true);
-			return;
+			ok = false;
+			error = m_led.lastError();
+			break;
 		}
 		rememberZone(zone);
 	}
+
 	saveSettings();
-	report(tr("Effect %1 applied to %2 zone(s).").arg(effect).arg(selection.size()));
 	refreshZones();
+	if (ok)
+		report(tr("Effect %1 applied to %2 zone(s).").arg(effect).arg(selection.size()));
+	else
+		report(error, true);
 }
 
 void MainWindow::setZonesOn(bool on)
@@ -492,6 +530,10 @@ void MainWindow::setZonesOn(bool on)
 		return;
 	}
 
+	adoptHardwareState();
+
+	bool ok = true;
+	QString error;
 	for (int zone : selection) {
 		const ZoneSetting &saved = m_settings.zone(zone);
 
@@ -509,15 +551,20 @@ void MainWindow::setZonesOn(bool on)
 		}
 
 		if (!m_led.setBehavior(zone, on, effect, speed, duration, type)) {
-			report(m_led.lastError(), true);
-			return;
+			ok = false;
+			error = m_led.lastError();
+			break;
 		}
 		rememberZone(zone);
 	}
+
 	saveSettings();
-	report(on ? tr("%1 zone(s) on.").arg(selection.size())
-		  : tr("%1 zone(s) off.").arg(selection.size()));
 	refreshZones();
+	if (!ok)
+		report(error, true);
+	else
+		report(on ? tr("%1 zone(s) on.").arg(selection.size())
+			  : tr("%1 zone(s) off.").arg(selection.size()));
 }
 
 void MainWindow::identifySelected()
@@ -529,6 +576,8 @@ void MainWindow::identifySelected()
 	}
 
 	const int zone = selection.first();
+
+	adoptHardwareState();
 
 	if (!m_led.setBehavior(zone, true, 0, 0, 0, 0) ||
 	    !m_led.setColor(zone, Qt::white)) {
@@ -572,11 +621,12 @@ void MainWindow::renameZone(int zone)
 		this, tr("Rename zone %1").arg(zone), tr("Name of the case part:"),
 		QLineEdit::Normal, m_zones->zoneName(zone), &ok);
 
-	if (!ok || name.trimmed().isEmpty())
+	const QString cleaned = name.simplified().left(Settings::MaxNameLength);
+	if (!ok || cleaned.isEmpty())
 		return;
 
-	m_zones->setZoneName(zone, name.trimmed());
-	m_settings.zone(zone).name = name.trimmed();
+	m_zones->setZoneName(zone, cleaned);
+	m_settings.zone(zone).name = cleaned;
 	saveSettings();
 	onSelectionChanged();
 }
@@ -591,8 +641,15 @@ void MainWindow::refreshZones()
 
 void MainWindow::refreshFans()
 {
-	if (!m_fans.available())
+	/* Picks the device up again after the module was reloaded. */
+	if (!m_fans.refresh()) {
+		m_temps->setText(tr("predator_orion hwmon device not found"));
+		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
+			m_fanRows[channel].live->setText(QStringLiteral("—"));
+			m_fanRows[channel].rpm->setText(QStringLiteral("—"));
+		}
 		return;
+	}
 
 	QStringList temps;
 	for (int index = 1; index <= 4; ++index) {
@@ -634,6 +691,8 @@ void MainWindow::refreshFans()
 
 void MainWindow::setFanPercent(int channel, int percent)
 {
+	adoptHardwareState();
+
 	if (!m_fans.setPercent(channel, percent)) {
 		m_fanNotice->setText(m_fans.lastError());
 		m_fanNotice->show();
@@ -657,6 +716,8 @@ void MainWindow::setFanPercent(int channel, int percent)
 
 void MainWindow::setFanAuto(int channel, bool automatic)
 {
+	adoptHardwareState();
+
 	const bool ok = automatic
 			? m_fans.setAuto(channel)
 			: m_fans.setPercent(channel, m_fanRows[channel].slider->value());
@@ -701,14 +762,19 @@ void MainWindow::rememberZone(int zone)
 	saved.color    = state.color;
 }
 
-void MainWindow::rememberFan(int channel)
+/*
+ * Called before anything is written. The probe or the driver may have been
+ * loaded after this program started; the half of the profile that was unknown
+ * until now is read first, so saving one changed zone does not store the
+ * untouched ones as "off".
+ */
+void MainWindow::adoptHardwareState()
 {
-	FanSetting &saved = m_settings.fan(channel);
-	const int percent = m_fans.percent(channel);
+	if (m_settings.hasLighting() && m_settings.hasFans())
+		return;
 
-	saved.automatic = m_fans.isAuto(channel);
-	if (percent >= 0)
-		saved.percent = percent;
+	m_fans.refresh();
+	m_settings.adoptMissing(Settings::fromHardware(m_led, m_fans));
 }
 
 void MainWindow::saveSettings()
@@ -726,13 +792,21 @@ void MainWindow::applySettings(const Settings &settings, const QString &what)
 		return;
 	}
 
-	/* Keep the names; a restore is about the hardware state, not labels. */
-	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
+	adoptHardwareState();
+
+	/*
+	 * Keep the names; a restore is about the hardware state, not labels.
+	 * A half the source never captured was not applied either, so it is
+	 * not copied into the profile.
+	 */
+	for (int zone = 0; settings.hasLighting() && zone < LedController::ZoneCount;
+	     ++zone) {
 		const QString name = m_settings.zone(zone).name;
 		m_settings.zone(zone) = settings.zone(zone);
 		m_settings.zone(zone).name = name;
 	}
-	for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
+	for (int channel = 1;
+	     settings.hasFans() && channel <= FanController::ChannelCount; ++channel) {
 		m_settings.fan(channel) = settings.fan(channel);
 
 		FanRow &row = m_fanRows[channel];
@@ -748,7 +822,17 @@ void MainWindow::applySettings(const Settings &settings, const QString &what)
 	saveSettings();
 	refreshZones();
 	refreshFans();
-	report(what);
+
+	if (!settings.hasLighting() && !settings.hasFans())
+		report(tr("Nothing to restore: no state was captured."), true);
+	else if (!settings.hasLighting())
+		report(what + QLatin1Char(' ') +
+		       tr("Lighting was not captured and is unchanged."));
+	else if (!settings.hasFans())
+		report(what + QLatin1Char(' ') +
+		       tr("Fans were not captured and are unchanged."));
+	else
+		report(what);
 }
 
 void MainWindow::restoreBackup()
