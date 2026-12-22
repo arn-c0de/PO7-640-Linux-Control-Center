@@ -21,17 +21,16 @@
 
 set -u
 
-CALL=/sys/kernel/debug/po7probe/call
+. "$(dirname "$0")/../lib.sh"
+
+CALL=$PO7_DEBUGFS/call
 PAUSE=${PAUSE:-5}
 
-case $PAUSE in
-	"" | *[!0-9]*) echo "ledsweep: PAUSE must be a whole number of seconds" >&2; exit 1 ;;
-esac
+need_number ledsweep "PAUSE (seconds)" "$PAUSE"
 
 TOOL="$(dirname "$0")/po7-led.sh"
 
-[ "$(id -u)" -eq 0 ] || { echo "ledsweep: needs root" >&2; exit 1; }
-[ -e "$CALL" ] || { echo "ledsweep: run  sudo make -C ../probe load-rw  first" >&2; exit 1; }
+need_probe ledsweep
 
 call() {
 	echo "$1" > "$CALL" 2>/dev/null

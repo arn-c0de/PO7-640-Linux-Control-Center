@@ -14,26 +14,13 @@
  * Read-only: enter configuration mode, read the chip ID, leave immediately.
  * No configuration register is written.
  *
- * Build: gcc -O2 -Wall -o sioid sioid.c
+ * Build: make sioid
  * Usage: sudo ./sioid
  */
 
-#include <stdio.h>
-#include <sys/io.h>
-#include <unistd.h>
-
-#define SIO_REG_DEVID_HI	0x20
-#define SIO_REG_DEVID_LO	0x21
-
-#define ARRAY_SIZE(a)		(sizeof(a) / sizeof((a)[0]))
+#include "superio.h"
 
 static const int sio_ports[] = { 0x2e, 0x4e };
-
-static int sio_read(int port, int reg)
-{
-	outb(reg, port);
-	return inb(port + 1);
-}
 
 /* Nuvoton / Winbond: 0x87 twice to enter, 0xAA to leave. */
 static void nuvoton_enter(int port)
@@ -47,25 +34,10 @@ static void nuvoton_exit(int port)
 	outb(0xaa, port);
 }
 
-/* ITE: knock sequence 0x87 0x01 0x55 0x55/0xAA. */
-static void ite_enter(int port)
-{
-	outb(0x87, port);
-	outb(0x01, port);
-	outb(0x55, port);
-	outb(port == 0x2e ? 0x55 : 0xaa, port);
-}
-
-static void ite_exit(int port)
-{
-	outb(0x02, port);
-	outb(0x02, port + 1);
-}
-
 static unsigned int read_devid(int port)
 {
-	return (sio_read(port, SIO_REG_DEVID_HI) << 8) |
-		sio_read(port, SIO_REG_DEVID_LO);
+	return (sio_read_at(port, SIO_REG_DEVID_HI) << 8) |
+		sio_read_at(port, SIO_REG_DEVID_LO);
 }
 
 static void report(const char *family, unsigned int id)
@@ -87,9 +59,10 @@ static void probe_port(int port)
 	nuvoton_exit(port);
 	report("Nuvoton/Winbond:", id);
 
-	ite_enter(port);
+	/* The ITE sequences live in superio.h, shared with the EC tools. */
+	sio_enter_at(port);
 	id = read_devid(port);
-	ite_exit(port);
+	sio_exit_at(port);
 	report("ITE:", id);
 }
 

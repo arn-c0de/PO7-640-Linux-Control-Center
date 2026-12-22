@@ -14,10 +14,14 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/io.h>
+#include <time.h>
 #include <unistd.h>
+
+#define ARRAY_SIZE(a)		(sizeof(a) / sizeof((a)[0]))
 
 #define SIO_PORT		0x2e
 #define SIO_EXPECTED_ID		0x8637	/* ITE IT8637E found on the PO7-640 */
@@ -34,6 +38,27 @@
 #define EC_ADDR_OFFSET		5
 #define EC_DATA_OFFSET		6
 #define EC_EXTENT		8
+
+/*
+ * Register map, established on the running machine by comparing the EC at
+ * idle and under load:
+ *   PWM duty    offset +3 of an 8-byte block per channel
+ *   tach        16 bit across a low/high register pair
+ *   temperature one register each
+ *
+ * Channels 1 to 4 are confirmed and are what the kernel driver uses. The
+ * mapping of 5 and 6 is carried over from the IT87 family and is not
+ * confirmed here, which is why the tools show raw values as well.
+ */
+#define PO7_NUM_FANS		6
+
+static const unsigned char po7_reg_pwm[PO7_NUM_FANS]     = { 0x63, 0x6b, 0x73, 0x7b, 0xa3, 0xab };
+static const unsigned char po7_reg_tach_lo[PO7_NUM_FANS] = { 0x0d, 0x0e, 0x0f, 0x80, 0x82, 0x4c };
+static const unsigned char po7_reg_tach_hi[PO7_NUM_FANS] = { 0x18, 0x19, 0x1a, 0x81, 0x83, 0x4d };
+static const unsigned char po7_reg_temp[]                = { 0x29, 0x2a, 0x2b, 0x2c };
+
+/* Tach formula of the chip in 16-bit mode. */
+#define PO7_TACH_CONSTANT	1350000L
 
 static unsigned short po7_ec_base;
 
@@ -60,24 +85,45 @@ static inline int po7_parse_int(const char *text, int *out)
 	return 0;
 }
 
+/*
+ * Configuration space access at a given port. sioid looks at both ports the
+ * DSDT reserves; everything else only ever uses SIO_PORT, through the
+ * wrappers below.
+ */
+static inline int sio_read_at(int port, int reg)
+{
+	outb(reg, port);
+	return inb(port + 1);
+}
+
+/* ITE knock sequence 0x87 0x01 0x55, then 0x55 at 0x2e and 0xaa at 0x4e. */
+static inline void sio_enter_at(int port)
+{
+	outb(0x87, port);
+	outb(0x01, port);
+	outb(0x55, port);
+	outb(port == 0x2e ? 0x55 : 0xaa, port);
+}
+
+static inline void sio_exit_at(int port)
+{
+	outb(0x02, port);
+	outb(0x02, port + 1);
+}
+
 static inline int sio_read(int reg)
 {
-	outb(reg, SIO_PORT);
-	return inb(SIO_PORT + 1);
+	return sio_read_at(SIO_PORT, reg);
 }
 
 static inline void sio_enter(void)
 {
-	outb(0x87, SIO_PORT);
-	outb(0x01, SIO_PORT);
-	outb(0x55, SIO_PORT);
-	outb(0x55, SIO_PORT);
+	sio_enter_at(SIO_PORT);
 }
 
 static inline void sio_exit(void)
 {
-	outb(0x02, SIO_PORT);
-	outb(0x02, SIO_PORT + 1);
+	sio_exit_at(SIO_PORT);
 }
 
 static inline int ec_read(int reg)
@@ -90,6 +136,49 @@ static inline void ec_write(int reg, int val)
 {
 	outb(reg, po7_ec_base + EC_ADDR_OFFSET);
 	outb(val, po7_ec_base + EC_DATA_OFFSET);
+}
+
+/* Raw 16-bit tach count of a channel, 0-based. */
+static inline unsigned int po7_read_tach(int fan)
+{
+	return ((unsigned int)ec_read(po7_reg_tach_hi[fan]) << 8) |
+	       (unsigned int)ec_read(po7_reg_tach_lo[fan]);
+}
+
+/* Revolutions per minute, or -1: 0 and 0xffff mark an unpopulated header. */
+static inline long po7_tach_rpm(unsigned int tach)
+{
+	if (tach == 0 || tach == 0xffff)
+		return -1;
+	return PO7_TACH_CONSTANT / (long)tach;
+}
+
+/* Rounded to nearest, like po7ctl and the GUI. */
+static inline int po7_duty_percent(int duty)
+{
+	return (duty * 100 + 127) / 255;
+}
+
+/*
+ * usleep() was dropped from POSIX in 2008, so it is not declared under a
+ * strict -std=c11 build and newer compilers reject the implicit declaration.
+ */
+static inline void po7_sleep_us(unsigned int us)
+{
+	struct timespec ts = {
+		.tv_sec  = us / 1000000u,
+		.tv_nsec = (long)(us % 1000000u) * 1000L,
+	};
+
+	nanosleep(&ts, NULL);
+}
+
+/* Ctrl-C, a plain kill and a closed terminal all end up in handler. */
+static inline void po7_on_termination(void (*handler)(int))
+{
+	signal(SIGINT, handler);
+	signal(SIGTERM, handler);
+	signal(SIGHUP, handler);
 }
 
 /*

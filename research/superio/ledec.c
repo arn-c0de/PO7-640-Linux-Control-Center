@@ -19,33 +19,15 @@
  *   - The test is time bounded.
  *   - Refuses to run unless the expected chip is present.
  *
- * Build: gcc -O2 -Wall -o ledec ledec.c
+ * Build: make ledec
  * Usage: sudo ./ledec [value] [seconds] [hz]
  *        sudo ./ledec dump          only show the LED range
  */
 
-#include <signal.h>
 #include <stdio.h>
-#include <time.h>
-#include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include "superio.h"
-
-/*
- * usleep() was dropped from POSIX in 2008, so it is not declared under a
- * strict -std=c11 build and newer compilers reject the implicit declaration.
- */
-static void sleep_us(unsigned int us)
-{
-	struct timespec ts = {
-		.tv_sec  = us / 1000000u,
-		.tv_nsec = (long)(us % 1000000u) * 1000L,
-	};
-
-	nanosleep(&ts, NULL);
-}
 
 /* Six zone registers plus the surrounding context. */
 #define LED_FIRST	0xb0
@@ -112,7 +94,7 @@ int main(int argc, char **argv)
 		       LED_FIRST, LED_LAST);
 		for (i = 0; i < 3; i++) {
 			dump_range(i == 0 ? "now:" : "later:");
-			sleep_us(300000);
+			po7_sleep_us(300000);
 		}
 		return 0;
 	}
@@ -135,9 +117,7 @@ int main(int argc, char **argv)
 	saved_mirror = ec_read(LED_MIRROR);
 	restore_armed = 1;
 
-	signal(SIGINT, on_signal);
-	signal(SIGTERM, on_signal);
-	signal(SIGHUP, on_signal);
+	po7_on_termination(on_signal);
 
 	printf("Saved:\n");
 	dump_range("before:");
@@ -152,14 +132,14 @@ int main(int argc, char **argv)
 	for (tick = 0; tick < ticks; tick++) {
 		for (i = 0; i < LED_ZONES; i++)
 			ec_write(LED_FIRST + i, value);
-		sleep_us(delay_us);
+		po7_sleep_us(delay_us);
 	}
 
 	dump_range("during:");
 
 	printf("\nRestoring ...\n");
 	restore();
-	sleep_us(300000);
+	po7_sleep_us(300000);
 	dump_range("after:");
 
 	printf("\nInterpretation:\n"

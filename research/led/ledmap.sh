@@ -17,7 +17,9 @@
 
 set -u
 
-D=/sys/kernel/debug/po7probe
+. "$(dirname "$0")/../lib.sh"
+D=$PO7_DEBUGFS
+
 ZONE=${1:-01}
 
 # The mask goes straight into a WMI write and into a sed expression, as root.
@@ -27,23 +29,17 @@ case $ZONE in
 esac
 BASE="${ZONE}00010107050500"
 
-[ "$(id -u)" -eq 0 ] || { echo "ledmap: needs root" >&2; exit 1; }
-[ -e "$D/call" ] || { echo "ledmap: run  sudo make -C ../probe load-rw  first" >&2; exit 1; }
+need_probe ledmap
 
-set_behavior() {
-	echo "5 10 ${1}0000" > "$D/call" 2>/dev/null
+# Sends one call and prints the reply bytes without the header and brackets.
+reply() {   # reply <method> <len> <hex>
+	echo "$1 $2 $3" > "$D/call" 2>/dev/null
 	sed 's/.*out=//; s/^\[//; s/\]$//' "$D/call"
 }
 
-get_behavior() {
-	printf '6 8 %s000000000000\n' "$ZONE" > "$D/call" 2>/dev/null
-	sed 's/.*out=//; s/^\[//; s/\]$//' "$D/call"
-}
-
-get_rgb() {
-	printf '8 4 %s000000\n' "$ZONE" > "$D/call" 2>/dev/null
-	sed 's/.*out=//; s/^\[//; s/\]$//' "$D/call"
-}
+set_behavior() { reply 5 10 "${1}0000"; }
+get_behavior() { reply 6 8 "${ZONE}000000000000"; }
+get_rgb()      { reply 8 4 "${ZONE}000000"; }
 
 hex_at() { printf '%s' "$1" | cut -c$((($2 * 2) + 1))-$((($2 * 2) + 2)); }
 

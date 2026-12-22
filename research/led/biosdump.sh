@@ -12,19 +12,10 @@
 
 set -u
 
-D=/sys/kernel/debug/po7probe
-TAG=${1:-snapshot}
+. "$(dirname "$0")/../lib.sh"
+D=$PO7_DEBUGFS
 
-# Tags end up in output file names, and these scripts run as root. Anything
-# that could climb out of the working directory or reach the shell is refused
-# rather than sanitised, so the name in the message is the name on disk.
-check_tag() {
-	case $1 in
-		"" | *[!A-Za-z0-9._-]* | -* | .*)
-			echo "$2: tag '$1' must be non-empty and match [A-Za-z0-9._-], not starting with '-' or '.'" >&2
-			exit 1 ;;
-	esac
-}
+TAG=${1:-snapshot}
 
 [ "${1:-}" = "compare" ] || check_tag "$TAG" biosdump
 
@@ -57,8 +48,7 @@ if [ "${1:-}" = "compare" ]; then
 fi
 NOPASS="0000000000000000000000000000"
 
-[ "$(id -u)" -eq 0 ] || { echo "biosdump: needs root" >&2; exit 1; }
-[ -e "$D/call_utility" ] || { echo "biosdump: run  sudo make -C ../probe load-rw  first" >&2; exit 1; }
+need_probe biosdump call_utility
 
 # grab <file> <method> <len> <hex> <outfile>
 grab() {
