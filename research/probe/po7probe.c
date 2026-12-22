@@ -575,6 +575,21 @@ static struct wmi_driver * const po7_drivers[] = {
 	&po7probe_biosset, &po7probe_utility, &po7probe_bioscfg,
 };
 
+/* Call with all drivers unregistered, so nothing can bind any more. */
+static void po7_cleanup(void)
+{
+	int i;
+
+	debugfs_remove_recursive(po7_debugfs);
+	po7_debugfs = NULL;
+
+	for (i = 0; i < PO7_NUM_IFACES; i++) {
+		po7_file[i] = NULL;
+		kfree(po7_last[i]);
+		po7_last[i] = NULL;
+	}
+}
+
 static int __init po7probe_init(void)
 {
 	int i, ret;
@@ -596,6 +611,12 @@ static int __init po7probe_init(void)
 		if (ret) {
 			while (--i >= 0)
 				wmi_driver_unregister(po7_drivers[i]);
+			/*
+			 * Drivers registered before the failure may have bound
+			 * already. Their debugfs files must not outlive the
+			 * module text.
+			 */
+			po7_cleanup();
 			return ret;
 		}
 	}
@@ -610,14 +631,7 @@ static void __exit po7probe_exit(void)
 	for (i = 0; i < ARRAY_SIZE(po7_drivers); i++)
 		wmi_driver_unregister(po7_drivers[i]);
 
-	debugfs_remove_recursive(po7_debugfs);
-	po7_debugfs = NULL;
-
-	for (i = 0; i < PO7_NUM_IFACES; i++) {
-		po7_file[i] = NULL;
-		kfree(po7_last[i]);
-		po7_last[i] = NULL;
-	}
+	po7_cleanup();
 
 	pr_info("po7probe: unloaded\n");
 }

@@ -48,7 +48,7 @@ endif
 run: all
 	-rmmod po7probe 2>/dev/null
 	dmesg -C
-	insmod ./po7probe.ko
+	insmod ./po7probe.ko sweep=1
 	dmesg | grep po7probe | tee sweep.log
 	rmmod po7probe
 	@echo "--> result in sweep.log"

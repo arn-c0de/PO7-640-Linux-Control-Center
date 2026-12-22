@@ -38,7 +38,7 @@ EOF
 die() { printf 'po7-led: %s\n' "$*" >&2; exit 1; }
 
 is_byte() {
-	[[ $1 =~ ^[0-9]+$ ]] && (( 10#$1 >= 0 && 10#$1 <= 255 ))
+	[[ $1 =~ ^[0-9]{1,3}$ ]] && (( 10#$1 >= 0 && 10#$1 <= 255 ))
 }
 
 # Callers resolve this into a variable rather than piping it into a loop:
