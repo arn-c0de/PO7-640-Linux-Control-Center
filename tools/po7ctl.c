@@ -7,12 +7,13 @@
  * Fans can be addressed individually, as a list, or through user-defined
  * groups.
  *
- * Build: gcc -O2 -Wall -o po7ctl po7ctl.c
+ * Build: make -C tools
  */
 
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -23,13 +24,18 @@
 
 #define HWMON_ROOT	"/sys/class/hwmon"
 #define DRIVER_NAME	"predator_orion"
+/* Overridable at build time so the group handling can be tested unprivileged. */
+#ifndef CONFIG_DIR
 #define CONFIG_DIR	"/etc/po7ctl"
+#endif
 #define CONFIG_FILE	CONFIG_DIR "/groups.conf"
 
 #define MAX_FANS	4
 #define MAX_ZONES	6
 #define MAX_GROUPS	32
 #define MAX_MEMBERS	16
+#define MAX_NAME	32	/* including the terminator */
+#define MAX_SELECTOR	160
 
 /* Below this we require an explicit confirmation. */
 #define LOW_SPEED_PERCENT	20
@@ -76,8 +82,44 @@ static int parse_domain(const char *text, enum domain *out)
 	return -1;
 }
 
+/*
+ * Percent and the 8-bit duty the driver takes, rounded to nearest in both
+ * directions. Truncating instead loses a step on every round trip - 50 %
+ * became PWM 127, which read back as 49 %.
+ */
+static long percent_to_pwm(int percent)
+{
+	return (percent * 255L + 50) / 100;
+}
+
+static long pwm_to_percent(long pwm)
+{
+	return (pwm * 100 + 127) / 255;
+}
+
+/*
+ * Group names end up in a whitespace-separated config file and are matched
+ * against "@name" selectors, so they are limited to characters that survive
+ * both. Anything else would be written out as a line that reads back as a
+ * different group, or not at all.
+ */
+static int valid_group_name(const char *name)
+{
+	size_t i, len = strlen(name);
+
+	if (len == 0 || len >= MAX_NAME)
+		return 0;
+	for (i = 0; i < len; i++) {
+		unsigned char c = (unsigned char)name[i];
+
+		if (!isalnum(c) && c != '_' && c != '-' && c != '.')
+			return 0;
+	}
+	return 1;
+}
+
 struct group {
-	char name[32];
+	char name[MAX_NAME];
 	enum domain domain;
 	int members[MAX_MEMBERS];
 	int count;
@@ -190,16 +232,41 @@ static void groups_load(void)
 
 	while (fgets(line, sizeof(line), f)) {
 		struct group *g;
-		char dom[8], name[32], members[160];
+		char dom[8], name[MAX_NAME], members[MAX_SELECTOR];
 		char *tok, *save;
 		int max_id;
+
+		/*
+		 * A line that does not fit is dropped as a whole. Parsing the
+		 * first part and then the remainder as a line of its own would
+		 * turn one malformed entry into two different ones.
+		 */
+		if (!strchr(line, '\n') && !feof(f)) {
+			int c;
+
+			while ((c = fgetc(f)) != EOF && c != '\n')
+				;
+			fprintf(stderr, "po7ctl: %s: overlong line skipped\n",
+				CONFIG_FILE);
+			continue;
+		}
 
 		if (line[0] == '#' || line[0] == '\n')
 			continue;
 		if (sscanf(line, "%7s %31s %159s", dom, name, members) != 3)
 			continue;
-		if (group_count >= MAX_GROUPS)
+		if (group_count >= MAX_GROUPS) {
+			fprintf(stderr,
+				"po7ctl: %s: more than %d groups, rest ignored\n",
+				CONFIG_FILE, MAX_GROUPS);
 			break;
+		}
+		if (!valid_group_name(name)) {
+			fprintf(stderr,
+				"po7ctl: %s: invalid group name '%s', line skipped\n",
+				CONFIG_FILE, name);
+			continue;
+		}
 
 		g = &groups[group_count];
 		if (parse_domain(dom, &g->domain)) {
@@ -238,18 +305,37 @@ static void groups_load(void)
 	fclose(f);
 }
 
+/*
+ * Written to a temporary file and renamed into place, so a failed or
+ * interrupted write leaves the previous file intact instead of a truncated
+ * one. O_EXCL | O_NOFOLLOW: this runs as root, and the temporary name must
+ * not be something that already exists or points elsewhere.
+ */
 static void groups_save(void)
 {
+	static const char tmp[] = CONFIG_FILE ".tmp";
 	FILE *f;
-	int i, j;
+	int fd, i, j, failed;
 
 	if (mkdir(CONFIG_DIR, 0755) && errno != EEXIST)
-		die("cannot create %s: %s", CONFIG_DIR, strerror(errno));
+		die("cannot create %s: %s - run as root?",
+		    CONFIG_DIR, strerror(errno));
 
-	f = fopen(CONFIG_FILE, "w");
-	if (!f)
-		die("cannot write %s: %s - run as root?",
-		    CONFIG_FILE, strerror(errno));
+	if (unlink(tmp) && errno != ENOENT)
+		die("cannot replace %s: %s - run as root?", tmp, strerror(errno));
+
+	fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+	if (fd < 0)
+		die("cannot write %s: %s - run as root?", tmp, strerror(errno));
+
+	f = fdopen(fd, "w");
+	if (!f) {
+		int err = errno;
+
+		close(fd);
+		unlink(tmp);
+		die("cannot write %s: %s", tmp, strerror(err));
+	}
 
 	fprintf(f, "# po7ctl groups. Format: <fan|led> <name> <id,id,...>\n");
 	for (i = 0; i < group_count; i++) {
@@ -259,7 +345,18 @@ static void groups_save(void)
 			fprintf(f, "%s%d", j ? "," : "", groups[i].members[j]);
 		fprintf(f, "\n");
 	}
-	fclose(f);
+
+	failed = fflush(f) || ferror(f) || fsync(fd);
+	if (fclose(f))
+		failed = 1;
+	if (!failed && rename(tmp, CONFIG_FILE))
+		failed = 1;
+	if (failed) {
+		int err = errno;
+
+		unlink(tmp);
+		die("cannot write %s: %s", CONFIG_FILE, strerror(err));
+	}
 }
 
 static struct group *group_find(const char *name, enum domain dom)
@@ -270,6 +367,39 @@ static struct group *group_find(const char *name, enum domain dom)
 		if (groups[i].domain == dom && !strcmp(groups[i].name, name))
 			return &groups[i];
 	return NULL;
+}
+
+/*
+ * Parse "2,3,4" into out. Every id has to be within 1..max_id; the list must
+ * hold at least one id and fit both the scratch buffer and the destination.
+ * A list cut short at either limit would silently address fewer channels
+ * than were asked for, so all of these are errors rather than truncations.
+ */
+static int parse_id_list(const char *list, int *out, size_t cap, int max_id)
+{
+	char buf[MAX_SELECTOR], *tok, *save;
+	int n = 0;
+
+	if (strlen(list) >= sizeof(buf))
+		die("id list is too long");
+
+	snprintf(buf, sizeof(buf), "%s", list);
+	for (tok = strtok_r(buf, ",", &save); tok;
+	     tok = strtok_r(NULL, ",", &save)) {
+		int id;
+
+		if (parse_int(tok, &id) || id < 1 || id > max_id)
+			die("invalid id '%s' - allowed range is 1 to %d",
+			    tok, max_id);
+		if ((size_t)n >= cap)
+			die("too many ids (max %zu)", cap);
+		out[n++] = id;
+	}
+
+	if (!n)
+		die("'%s' names no id", list);
+
+	return n;
 }
 
 /*
@@ -303,24 +433,7 @@ static int resolve(const char *sel, enum domain dom, int *out, size_t cap,
 		return n;
 	}
 
-	{
-		char buf[160], *tok, *save;
-
-		snprintf(buf, sizeof(buf), "%s", sel);
-		for (tok = strtok_r(buf, ",", &save); tok;
-		     tok = strtok_r(NULL, ",", &save)) {
-			int id;
-
-			if (parse_int(tok, &id) || id < 1 || id > max_id)
-				die("invalid id '%s' - allowed range is 1 to %d",
-				    tok, max_id);
-			if ((size_t)n >= cap)
-				die("too many ids in selector (max %zu)", cap);
-			out[n++] = id;
-		}
-	}
-
-	return n;
+	return parse_id_list(sel, out, cap, max_id);
 }
 
 /* --- commands --- */
@@ -345,15 +458,16 @@ static void cmd_status(void)
 			continue;
 
 		snprintf(attr, sizeof(attr), "pwm%d_enable", i);
-		attr_read(attr, &mode);
+		if (attr_read(attr, &mode))
+			mode = 0;
 
 		printf("  %-8d ", i);
 		if (rpm < 0)
 			printf("%-12s", "-");
 		else
 			printf("%5ld rpm    ", rpm);
-		printf("%3ld%%   %s\n", (pwm * 100) / 255,
-		       mode == 1 ? "manual" : "firmware");
+		printf("%3ld%%   %s\n", pwm_to_percent(pwm),
+		       mode == 1 ? "manual" : mode == 2 ? "firmware" : "?");
 	}
 
 	printf("\nTemperatures\n ");
@@ -391,9 +505,11 @@ static void cmd_fan(int argc, char **argv)
 
 	sel = argv[0];
 	value = argv[1];
-	for (i = 2; i < argc; i++)
-		if (!strcmp(argv[i], "--force"))
-			force = 1;
+	for (i = 2; i < argc; i++) {
+		if (strcmp(argv[i], "--force"))
+			die("unexpected argument '%s'", argv[i]);
+		force = 1;
+	}
 
 	n = resolve(sel, DOM_FAN, ids, ARRAY_SIZE(ids), MAX_FANS);
 
@@ -421,7 +537,7 @@ static void cmd_fan(int argc, char **argv)
 
 	for (i = 0; i < n; i++) {
 		char attr[32];
-		long pwm = (percent * 255) / 100;
+		long pwm = percent_to_pwm(percent);
 
 		snprintf(attr, sizeof(attr), "pwm%d", ids[i]);
 		if (attr_write(attr, pwm))
@@ -456,8 +572,7 @@ static void cmd_group(int argc, char **argv)
 	if (!strcmp(argv[0], "add")) {
 		struct group *g;
 		enum domain dom;
-		char buf[160], *tok, *save;
-		int max_id;
+		int ids[MAX_MEMBERS], n, max_id;
 
 		if (argc != 4)
 			die("usage: po7ctl group add <fan|led> <name> <id,id,...>");
@@ -468,6 +583,12 @@ static void cmd_group(int argc, char **argv)
 
 		if (argv[2][0] == '@')
 			die("give the group name without '@' - the @ is only used when referencing it");
+		if (!valid_group_name(argv[2]))
+			die("group name must be 1 to %d characters from A-Z a-z 0-9 . _ -",
+			    MAX_NAME - 1);
+
+		/* Validated in full before anything is changed. */
+		n = parse_id_list(argv[3], ids, ARRAY_SIZE(ids), max_id);
 
 		g = group_find(argv[2], dom);
 		if (!g) {
@@ -477,20 +598,8 @@ static void cmd_group(int argc, char **argv)
 			snprintf(g->name, sizeof(g->name), "%s", argv[2]);
 			g->domain = dom;
 		}
-		g->count = 0;
-
-		snprintf(buf, sizeof(buf), "%s", argv[3]);
-		for (tok = strtok_r(buf, ",", &save); tok;
-		     tok = strtok_r(NULL, ",", &save)) {
-			int id;
-
-			if (parse_int(tok, &id) || id < 1 || id > max_id)
-				die("invalid id '%s' - allowed range is 1 to %d",
-				    tok, max_id);
-			if (g->count >= MAX_MEMBERS)
-				die("too many members (max %d)", MAX_MEMBERS);
-			g->members[g->count++] = id;
-		}
+		memcpy(g->members, ids, n * sizeof(ids[0]));
+		g->count = n;
 
 		groups_save();
 		printf("group '%s' saved. Reference it as @%s\n", g->name, g->name);
@@ -498,22 +607,27 @@ static void cmd_group(int argc, char **argv)
 	}
 
 	if (!strcmp(argv[0], "rm")) {
-		int i;
+		int i, kept = 0;
 
 		if (argc != 2)
 			die("usage: po7ctl group rm <name>");
 
-		for (i = 0; i < group_count; i++) {
+		/*
+		 * A fan group and an LED group may share a name, and rm takes
+		 * no type, so it removes both rather than whichever happens to
+		 * come first in the file.
+		 */
+		for (i = 0; i < group_count; i++)
 			if (strcmp(groups[i].name, argv[1]))
-				continue;
-			memmove(&groups[i], &groups[i + 1],
-				(group_count - i - 1) * sizeof(groups[0]));
-			group_count--;
-			groups_save();
-			printf("group '%s' deleted.\n", argv[1]);
-			return;
-		}
-		die("no group '%s'", argv[1]);
+				groups[kept++] = groups[i];
+
+		if (kept == group_count)
+			die("no group '%s'", argv[1]);
+
+		group_count = kept;
+		groups_save();
+		printf("group '%s' deleted.\n", argv[1]);
+		return;
 	}
 
 	die("unknown subcommand '%s'", argv[0]);
@@ -565,6 +679,10 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
+	if (strcmp(argv[1], "group") && strcmp(argv[1], "status") &&
+	    strcmp(argv[1], "fan"))
+		die("unknown command '%s'. Help: po7ctl --help", argv[1]);
+
 	groups_load();
 
 	/* 'group' does not need the kernel module. */
@@ -577,10 +695,8 @@ int main(int argc, char **argv)
 
 	if (!strcmp(argv[1], "status"))
 		cmd_status();
-	else if (!strcmp(argv[1], "fan"))
-		cmd_fan(argc - 2, argv + 2);
 	else
-		die("unknown command '%s'. Help: po7ctl --help", argv[1]);
+		cmd_fan(argc - 2, argv + 2);
 
 	return 0;
 }
