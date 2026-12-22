@@ -14,9 +14,10 @@
 # Requires:  sudo make load-rw
 set -u
 
-D=/sys/kernel/debug/po7probe/call_wmbe
-[ "$(id -u)" -eq 0 ] || { echo "wmbe: needs root" >&2; exit 1; }
-[ -e "$D" ] || { echo "wmbe: $D is missing, run  sudo make load-rw  first" >&2; exit 1; }
+. "$(dirname "$0")/../lib.sh"
+
+D=$PO7_DEBUGFS/call_wmbe
+need_probe wmbe call_wmbe
 
 try() {   # try <laenge> <hex>
 	printf '  len=%-2s in=%-18s ' "$1" "$2"

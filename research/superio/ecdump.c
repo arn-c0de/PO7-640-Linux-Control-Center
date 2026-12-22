@@ -8,7 +8,7 @@
  *
  * Read-only: not a single register is written.
  *
- * Build: gcc -O2 -Wall -o ecdump ecdump.c
+ * Build: make ecdump
  * Usage: sudo ./ecdump [-r]     -r = raw values only, one per line, for diff
  */
 

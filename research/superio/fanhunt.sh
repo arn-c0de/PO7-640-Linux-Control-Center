@@ -18,18 +18,12 @@
 
 set -u
 cd "$(dirname "$0")" || exit 1
+. ../lib.sh
 
-if [ "$(id -u)" -ne 0 ]; then
-	echo "fanhunt: needs root" >&2
-	exit 1
-fi
+need_root fanhunt
 
 LOAD_SECONDS=${LOAD_SECONDS:-90}
-case $LOAD_SECONDS in
-	"" | *[!0-9]* | 0*)
-		echo "fanhunt: LOAD_SECONDS must be a positive whole number" >&2
-		exit 1 ;;
-esac
+need_number fanhunt LOAD_SECONDS "$LOAD_SECONDS" positive
 [ -x ./ecdump ] || { echo "fanhunt: ecdump missing, run make first" >&2; exit 1; }
 D=$(mktemp -d) || exit 1
 trap 'rm -rf "$D"; jobs -p | xargs -r kill 2>/dev/null' EXIT

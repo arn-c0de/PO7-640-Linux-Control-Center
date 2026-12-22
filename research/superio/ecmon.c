@@ -7,54 +7,18 @@
  * idle-versus-load comparison, so the mapping can be checked against the
  * audible behaviour of the fans.
  *
- * Empirically established on the running machine:
- *   PWM duty    0x63, 0x6b, 0x73, 0x7b, 0xa3, 0xab   (offset +3 per 8-byte block)
- *   tach low    0x0d, 0x0e, 0x0f, 0x80, 0x82, 0x4c
- *   tach high   0x18, 0x19, 0x1a, 0x81, 0x83, 0x4d
- *   temperature 0x29, 0x2a, 0x2b, 0x2c
- *
- * The tach mapping from channel 4 upwards is an assumption carried over from
- * the IT87 family and is not confirmed here, which is why raw values are
- * always shown as well.
+ * The register map is in superio.h. The tach mapping of channels 5 and 6 is
+ * an assumption and is not confirmed there.
  *
  * Read-only.
  *
- * Build: gcc -O2 -Wall -o ecmon ecmon.c
+ * Build: make ecmon
  * Usage: sudo ./ecmon [interval_ms]
  */
 
-#include <signal.h>
 #include <stdio.h>
-#include <time.h>
-#include <stdlib.h>
-#include <unistd.h>
 
 #include "superio.h"
-
-/*
- * usleep() was dropped from POSIX in 2008, so it is not declared under a
- * strict -std=c11 build and newer compilers reject the implicit declaration.
- */
-static void sleep_ms(unsigned int ms)
-{
-	struct timespec ts = {
-		.tv_sec  = ms / 1000,
-		.tv_nsec = (long)(ms % 1000) * 1000000L,
-	};
-
-	nanosleep(&ts, NULL);
-}
-
-#define NUM_FANS	6
-#define ARRAY_SIZE(a)	(sizeof(a) / sizeof((a)[0]))
-
-/* Tach formula of the chip in 16-bit mode. */
-#define TACH_CONSTANT	1350000
-
-static const unsigned char reg_pwm[NUM_FANS]     = { 0x63, 0x6b, 0x73, 0x7b, 0xa3, 0xab };
-static const unsigned char reg_tach_lo[NUM_FANS] = { 0x0d, 0x0e, 0x0f, 0x80, 0x82, 0x4c };
-static const unsigned char reg_tach_hi[NUM_FANS] = { 0x18, 0x19, 0x1a, 0x81, 0x83, 0x4d };
-static const unsigned char reg_temp[]            = { 0x29, 0x2a, 0x2b, 0x2c };
 
 static volatile sig_atomic_t stop;
 
@@ -80,8 +44,7 @@ int main(int argc, char **argv)
 	if (po7_ec_init("ecmon", 0))
 		return 1;
 
-	signal(SIGINT, on_signal);
-	signal(SIGTERM, on_signal);
+	po7_on_termination(on_signal);
 
 	printf("ecmon - EC at 0x%04x, sampling every %d ms, Ctrl-C to stop\n\n",
 	       po7_ec_base, interval_ms);
@@ -91,35 +54,33 @@ int main(int argc, char **argv)
 
 		if (iteration++ % 20 == 0) {
 			printf("\n");
-			for (i = 0; i < NUM_FANS; i++)
+			for (i = 0; i < PO7_NUM_FANS; i++)
 				printf("  Fan%zu PWM   RPM ", i + 1);
 			printf("   T1  T2  T3  T4\n");
-			for (i = 0; i < NUM_FANS; i++)
+			for (i = 0; i < PO7_NUM_FANS; i++)
 				printf(" --------------- ");
 			printf("  --- --- --- ---\n");
 		}
 
-		for (i = 0; i < NUM_FANS; i++) {
-			int pwm = ec_read(reg_pwm[i]);
-			unsigned int tach = (ec_read(reg_tach_hi[i]) << 8) |
-					     ec_read(reg_tach_lo[i]);
+		for (i = 0; i < PO7_NUM_FANS; i++) {
+			long rpm = po7_tach_rpm(po7_read_tach((int)i));
 
-			printf("  %3d%%%4s", (pwm * 100) / 255, "");
+			printf("  %3d%%%4s",
+			       po7_duty_percent(ec_read(po7_reg_pwm[i])), "");
 
-			/* 0 and 0xffff mark an unpopulated header. */
-			if (tach == 0 || tach == 0xffff)
+			if (rpm < 0)
 				printf("   -   ");
 			else
-				printf("%6ld ", TACH_CONSTANT / (long)tach);
+				printf("%6ld ", rpm);
 		}
 
 		printf("  ");
-		for (i = 0; i < ARRAY_SIZE(reg_temp); i++)
-			printf("%3d ", ec_read(reg_temp[i]));
+		for (i = 0; i < ARRAY_SIZE(po7_reg_temp); i++)
+			printf("%3d ", ec_read(po7_reg_temp[i]));
 
 		printf("\n");
 		fflush(stdout);
-		sleep_ms((unsigned int)interval_ms);
+		po7_sleep_us((unsigned int)interval_ms * 1000u);
 	}
 
 	printf("\nstopped\n");

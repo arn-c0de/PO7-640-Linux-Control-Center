@@ -5,8 +5,6 @@ TOOLS  := sioid ecdump ecmon pwmtest ledec
 
 all: $(TOOLS)
 
-# sioid is self-contained; listing the header for it as well only costs a
-# rebuild when the header changes.
 $(TOOLS): %: %.c superio.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $<
 

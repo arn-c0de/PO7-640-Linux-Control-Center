@@ -15,23 +15,15 @@
  *     idle-versus-load comparison.
  *   - Refuses to run unless the expected chip is present.
  *
- * Build: gcc -O2 -Wall -o pwmtest pwmtest.c
+ * Build: make pwmtest
  * Usage: sudo ./pwmtest <channel 1-6> <target duty 0-255>
  */
 
-#include <signal.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
 
 #include "superio.h"
 
-#define NUM_FANS	6
 #define OBSERVE_SECONDS	6
-
-static const unsigned char reg_pwm[NUM_FANS]     = { 0x63, 0x6b, 0x73, 0x7b, 0xa3, 0xab };
-static const unsigned char reg_tach_lo[NUM_FANS] = { 0x0d, 0x0e, 0x0f, 0x80, 0x82, 0x4c };
-static const unsigned char reg_tach_hi[NUM_FANS] = { 0x18, 0x19, 0x1a, 0x81, 0x83, 0x4d };
 
 /* For restoring from the signal handler. */
 static int restore_reg = -1;
@@ -54,14 +46,14 @@ static void on_signal(int sig)
 
 static void print_state(const char *label, int fan)
 {
-	unsigned int tach = (ec_read(reg_tach_hi[fan]) << 8) |
-			     ec_read(reg_tach_lo[fan]);
-	int duty = ec_read(reg_pwm[fan]);
+	unsigned int tach = po7_read_tach(fan);
+	long rpm = po7_tach_rpm(tach);
+	int duty = ec_read(po7_reg_pwm[fan]);
 
 	printf("  %-12s duty=0x%02x (%3d%%)  tach=%5u", label, duty,
-	       (duty * 100) / 255, tach);
-	if (tach && tach != 0xffff)
-		printf("  -> %ld RPM\n", 1350000L / tach);
+	       po7_duty_percent(duty), tach);
+	if (rpm >= 0)
+		printf("  -> %ld RPM\n", rpm);
 	else
 		printf("  -> no signal\n");
 }
@@ -82,9 +74,9 @@ int main(int argc, char **argv)
 	}
 	fan--;
 
-	if (fan < 0 || fan >= NUM_FANS) {
+	if (fan < 0 || fan >= PO7_NUM_FANS) {
 		fprintf(stderr, "pwmtest: channel must be between 1 and %d\n",
-			NUM_FANS);
+			PO7_NUM_FANS);
 		return 1;
 	}
 	if (target < 0 || target > 255) {
@@ -96,7 +88,7 @@ int main(int argc, char **argv)
 	if (po7_ec_init("pwmtest", 1))
 		return 1;
 
-	original = ec_read(reg_pwm[fan]);
+	original = ec_read(po7_reg_pwm[fan]);
 
 	if (target <= original) {
 		fprintf(stderr,
@@ -107,18 +99,17 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	signal(SIGINT, on_signal);
-	signal(SIGTERM, on_signal);
-	signal(SIGHUP, on_signal);
+	po7_on_termination(on_signal);
 
-	printf("Channel %d, register 0x%02x\n\n", fan + 1, reg_pwm[fan]);
+	printf("Channel %d, register 0x%02x\n\n", fan + 1, po7_reg_pwm[fan]);
 	print_state("before:", fan);
 
-	restore_reg = reg_pwm[fan];
+	restore_reg = po7_reg_pwm[fan];
 	restore_val = original;
 
-	printf("\nsetting duty to 0x%02x (%d%%) ...\n\n", target, (target * 100) / 255);
-	ec_write(reg_pwm[fan], target);
+	printf("\nsetting duty to 0x%02x (%d%%) ...\n\n", target,
+	       po7_duty_percent(target));
+	ec_write(po7_reg_pwm[fan], target);
 
 	for (i = 1; i <= OBSERVE_SECONDS; i++) {
 		char label[16];
@@ -128,7 +119,7 @@ int main(int argc, char **argv)
 		print_state(label, fan);
 	}
 
-	readback = ec_read(reg_pwm[fan]);
+	readback = ec_read(po7_reg_pwm[fan]);
 
 	printf("\nrestoring 0x%02x ...\n", original);
 	restore();
