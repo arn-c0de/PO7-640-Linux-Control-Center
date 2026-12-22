@@ -317,7 +317,16 @@ static int po7_write(struct device *dev, enum hwmon_sensor_types type, u32 attr,
 
 	case hwmon_pwm_enable:
 		if (val == 1) {
-			/* Adopt the current reading as the setpoint. */
+			/*
+			 * Adopt the current reading as the setpoint, but only
+			 * when leaving firmware control. A channel already in
+			 * manual mode keeps its setpoint: the reading has
+			 * drifted towards the firmware's target since the last
+			 * rewrite, and tools such as fancontrol write 1 here
+			 * again and again.
+			 */
+			if (READ_ONCE(data->pwm_target[channel]) != PO7_PWM_AUTO)
+				return 0;
 			WRITE_ONCE(data->pwm_target[channel],
 				   po7_ec_read(data, reg_pwm[channel]));
 			mod_delayed_work(system_wq, &data->reassert,
