@@ -16,6 +16,8 @@
 #include <QCoreApplication>
 #include <QTextStream>
 
+#include <sys/stat.h>
+
 #include <vector>
 
 #include "mainwindow.h"
@@ -105,6 +107,12 @@ static int turnLightingOff()
 int main(int argc, char **argv)
 {
 	/*
+	 * pkexec keeps the caller's umask unless PAM sets one. With a umask of
+	 * 0 the profile directory in /etc would be created world-writable.
+	 */
+	umask(022);
+
+	/*
 	 * Before anything from Qt looks at the environment: take the session
 	 * variables the launcher handed over and drop those arguments, so the
 	 * rest of the program sees an ordinary command line.
@@ -153,7 +161,15 @@ int main(int argc, char **argv)
 		}
 	}
 
-	QApplication app(argc, argv);
+	/*
+	 * Qt parses options of its own, and -platformpluginpath, -platform and
+	 * -plugin load a library the caller names. pkexec hands the caller's
+	 * arguments to this root process, so Qt gets the program name only.
+	 */
+	int guiArgc = qMin(argc, 1);
+	argv[guiArgc] = nullptr;
+
+	QApplication app(guiArgc, argv);
 	app.setApplicationName(QStringLiteral("PO7-640 Linux Control Center"));
 	app.setApplicationVersion(QStringLiteral(PO7CC_VERSION));
 	app.setOrganizationName(QStringLiteral("po7cc"));

@@ -108,17 +108,22 @@ bool Settings::load(const QString &path)
 	if (ini.status() != QSettings::NoError)
 		return false;
 
-	m_applyAtStartup = ini.value(QStringLiteral("general/applyAtStartup"),
+	/*
+	 * "General" with a capital: QSettings writes that group as [%General]
+	 * whatever its case, and hands it back as "General". With lower-case
+	 * keys the next process found none of them.
+	 */
+	m_applyAtStartup = ini.value(QStringLiteral("General/applyAtStartup"),
 				     false).toBool();
 
 	/*
 	 * Files written before these keys existed describe both halves as far
 	 * as anyone can tell, so a missing key means "captured".
 	 */
-	m_hasLighting = ini.value(QStringLiteral("general/hasLighting"),
+	m_hasLighting = ini.value(QStringLiteral("General/hasLighting"),
 				  true).toBool();
-	m_hasFans = ini.value(QStringLiteral("general/hasFans"), true).toBool();
-	m_allowLowSpeed = ini.value(QStringLiteral("general/allowLowSpeed"),
+	m_hasFans = ini.value(QStringLiteral("General/hasFans"), true).toBool();
+	m_allowLowSpeed = ini.value(QStringLiteral("General/allowLowSpeed"),
 				    false).toBool();
 
 	/*
@@ -159,8 +164,19 @@ bool Settings::load(const QString &path)
 		FanSetting &f = m_fans[channel];
 
 		f.automatic = ini.value(QStringLiteral("automatic"), f.automatic).toBool();
-		f.percent   = qBound(minPercent(), ini.value(QStringLiteral("percent"),
-							   f.percent).toInt(), 100);
+
+		/*
+		 * An unreadable number ("40%", "abc") converts to 0, which would
+		 * stop the fan when low speeds are allowed. The setpoint is then
+		 * unknown, so the firmware keeps the channel.
+		 */
+		bool ok = false;
+		const int percent = ini.value(QStringLiteral("percent"),
+					      f.percent).toInt(&ok);
+		if (ok)
+			f.percent = qBound(minPercent(), percent, 100);
+		else
+			f.automatic = true;
 		ini.endGroup();
 	}
 
@@ -187,10 +203,10 @@ bool Settings::save(const QString &path, QString *error) const
 	 * a complete picture of this object, so write it as one.
 	 */
 	ini.clear();
-	ini.setValue(QStringLiteral("general/applyAtStartup"), m_applyAtStartup);
-	ini.setValue(QStringLiteral("general/allowLowSpeed"), m_allowLowSpeed);
-	ini.setValue(QStringLiteral("general/hasLighting"), m_hasLighting);
-	ini.setValue(QStringLiteral("general/hasFans"), m_hasFans);
+	ini.setValue(QStringLiteral("General/applyAtStartup"), m_applyAtStartup);
+	ini.setValue(QStringLiteral("General/allowLowSpeed"), m_allowLowSpeed);
+	ini.setValue(QStringLiteral("General/hasLighting"), m_hasLighting);
+	ini.setValue(QStringLiteral("General/hasFans"), m_hasFans);
 
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 		ini.beginGroup(QStringLiteral("zone%1").arg(zone));
