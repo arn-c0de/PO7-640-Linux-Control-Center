@@ -12,16 +12,25 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request makes the older run moot.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and check (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Nothing here pushes, so the token is not left in .git/config.
+          persist-credentials: false
 
       - name: Install build dependencies
         run: |
@@ -40,8 +49,11 @@ jobs:
 
       - name: CLI and research tools
         run: |
-          make tools CFLAGS='-O2 -Wall -Wextra -Werror'
-          make -C research/superio
+          make -C tools clean all CFLAGS='-O2 -Wall -Wextra -Werror'
+          make -C research/superio CFLAGS='-O2 -Wall -Wextra -Werror'
 
       - name: GUI
-        run: make gui
+        run: |
+          cmake -S gui -B gui/build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build gui/build

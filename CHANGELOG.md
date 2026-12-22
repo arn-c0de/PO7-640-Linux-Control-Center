@@ -2,6 +2,53 @@
 
 All notable changes to this project are listed here.
 
+## [Unreleased]
+
+### Fixed
+
+- Percent and PWM are rounded to nearest in both directions. 50 % used to be
+  written as PWM 127 and read back as 49 %, in `po7ctl` and in `po7cc`.
+- `po7cc --restore` honours **Apply these settings at startup**. The unit used
+  to apply the profile whenever the file existed; `--restore --force` applies
+  it regardless.
+- A profile or backup written while the probe or the driver was not loaded no
+  longer switches the lighting off, or resets the fans, when it is restored.
+  The half that could not be read is recorded as such, skipped on restore and
+  added the first time it can be read.
+- `po7cc` finds the hwmon device again after the module was reloaded.
+- A lighting change that fails part-way saves and shows the zones it did
+  change.
+- `predator_orion`: both halves of a tach count are read under one lock and
+  re-read when the count rolled over in between; temperatures are treated as
+  signed.
+- `po7probe`: rebinding a WMI device no longer leaks the result buffer or
+  tries to create the debugfs file a second time.
+- `po7ctl group rm` removes a name from both the fan and the LED groups
+  instead of only the first match; `po7ctl fan` rejects unknown arguments;
+  unknown commands are reported without needing the module.
+- Module builds in a path with a space stage in `$TMPDIR` when it is set.
+
+### Security
+
+- `po7ctl` writes `groups.conf` through a temporary file that is created
+  exclusively and renamed into place, and checks every write. Group names are
+  limited to `A-Z a-z 0-9 . _ -`; empty, overlong or truncated id lists are
+  errors instead of being cut short.
+- `po7cc` discards a WMI reply that contains anything but single bytes, limits
+  zone names read from the profile, and treats an unreadable profile as
+  missing.
+- The systemd units run with `NoNewPrivileges`, a read-only file system
+  outside `/sys`, no network and no access to home directories.
+- `po7ctl` and `po7cc` are built as PIE with full RELRO and stack protector;
+  the Makefiles honour `CFLAGS`, `CPPFLAGS` and `LDFLAGS` from the caller.
+- The research tools that write to the EC parse their arguments strictly.
+- CI: the checkout token is not persisted, the release workflow is read-only
+  apart from the upload job, and jobs have a timeout.
+
+### Added
+
+- `make check` runs a hardware-free test of `po7ctl`'s group handling.
+
 ## [0.1.0] – 2026-11-28
 
 Initial release. Tested on one machine: Predator PO7-640, BIOS R01-B0.
