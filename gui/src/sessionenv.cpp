@@ -6,22 +6,26 @@
 
 namespace {
 
-enum class Kind { Display, Path, Token, DesktopList };
+enum class Kind { Display, Path, Token };
 
 struct Allowed {
 	const char *name;
 	Kind kind;
 };
 
+/*
+ * XDG_CURRENT_DESKTOP and QT_QPA_PLATFORMTHEME are left out on purpose. Both
+ * can make Qt load its GTK 3 theme, and GTK loads whatever modules the
+ * display's XSETTINGS name, by absolute path - so any client of the user's
+ * session could run code in this root process.
+ */
 const Allowed kAllowed[] = {
 	{ "DISPLAY",              Kind::Display },
 	{ "WAYLAND_DISPLAY",      Kind::Display },
 	{ "XAUTHORITY",           Kind::Path },
 	{ "XDG_RUNTIME_DIR",      Kind::Path },
 	{ "XDG_SESSION_TYPE",     Kind::Token },
-	{ "XDG_CURRENT_DESKTOP",  Kind::DesktopList },
 	{ "QT_QPA_PLATFORM",      Kind::Token },
-	{ "QT_QPA_PLATFORMTHEME", Kind::Token },
 };
 
 constexpr int kMaxValue = 4096;
@@ -63,13 +67,6 @@ bool plausible(Kind kind, const QByteArray &value)
 		 */
 		for (char c : value)
 			if (!isAlnum(c) && c != '-' && c != '_' && c != ';')
-				return false;
-		return true;
-
-	case Kind::DesktopList:
-		/* "ubuntu:GNOME" */
-		for (char c : value)
-			if (!isAlnum(c) && c != '-' && c != '_' && c != ':')
 				return false;
 		return true;
 	}

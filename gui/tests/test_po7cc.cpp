@@ -100,6 +100,30 @@ private slots:
 		QCOMPARE(in.fan(3).percent, 65);
 	}
 
+	/*
+	 * QSettings shares what it holds for a path within one process. Reading
+	 * a copy is what the next start of the program sees.
+	 */
+	void generalKeysSurviveARestart()
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath(QStringLiteral("po7cc.conf"));
+		const QString copy = dir.filePath(QStringLiteral("copy.conf"));
+
+		Settings out;
+		out.setApplyAtStartup(true);
+		out.setAllowLowSpeed(true);
+		QVERIFY(out.save(path));
+		QVERIFY(QFile::copy(path, copy));
+
+		Settings in;
+		QVERIFY(in.load(copy));
+		QVERIFY(in.applyAtStartup());
+		QVERIFY(in.allowLowSpeed());
+		QVERIFY(!in.hasLighting());
+		QVERIFY(!in.hasFans());
+	}
+
 	void missingFileIsNotLoaded()
 	{
 		Settings settings;
@@ -182,6 +206,29 @@ private slots:
 		QCOMPARE(in.fan(1).percent, 5);
 	}
 
+	/* A typo must not turn into 0 % once low speeds are allowed. */
+	void unreadablePercentLeavesTheFanToTheFirmware()
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath(QStringLiteral("typo.conf"));
+		QFile file(path);
+		QVERIFY(file.open(QIODevice::WriteOnly));
+		file.write("[%General]\nallowLowSpeed=true\n\n"
+			   "[fan1]\nautomatic=false\npercent=40%\n\n"
+			   "[fan2]\nautomatic=false\npercent=\n\n"
+			   "[fan3]\nautomatic=false\npercent=0\n");
+		file.close();
+
+		Settings in;
+		QVERIFY(in.load(path));
+		QVERIFY(in.allowLowSpeed());
+		QVERIFY(in.fan(1).automatic);
+		QVERIFY(in.fan(1).percent > 0);
+		QVERIFY(in.fan(2).automatic);
+		QVERIFY(!in.fan(3).automatic);
+		QCOMPARE(in.fan(3).percent, 0);
+	}
+
 	void adoptMissingFillsOnlyWhatIsMissing()
 	{
 		Settings found = Settings::acerDefaults();
@@ -220,10 +267,11 @@ private slots:
 		QTest::newRow("wayland") << QByteArray("WAYLAND_DISPLAY=wayland-0") << true;
 		QTest::newRow("xauth") << QByteArray("XAUTHORITY=/run/user/1000/.mutter-Xwaylandauth.AB12CD") << true;
 		QTest::newRow("runtime") << QByteArray("XDG_RUNTIME_DIR=/run/user/1000") << true;
-		QTest::newRow("desktop") << QByteArray("XDG_CURRENT_DESKTOP=ubuntu:GNOME") << true;
 		QTest::newRow("platform") << QByteArray("QT_QPA_PLATFORM=wayland;xcb") << true;
-		QTest::newRow("theme") << QByteArray("QT_QPA_PLATFORMTHEME=gtk3") << true;
 
+		/* Both can pull GTK, and with it modules the session names, into root. */
+		QTest::newRow("desktop") << QByteArray("XDG_CURRENT_DESKTOP=ubuntu:GNOME") << false;
+		QTest::newRow("theme") << QByteArray("QT_QPA_PLATFORMTHEME=gtk3") << false;
 		QTest::newRow("preload") << QByteArray("LD_PRELOAD=/tmp/x.so") << false;
 		QTest::newRow("plugins") << QByteArray("QT_PLUGIN_PATH=/tmp") << false;
 		QTest::newRow("path") << QByteArray("PATH=/tmp") << false;
