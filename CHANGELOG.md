@@ -4,8 +4,33 @@ All notable changes to this project are listed here.
 
 ## [Unreleased]
 
+### Security
+
+- `po7cc` no longer hands its command line to Qt. `-platformpluginpath`,
+  `-platform` and `-plugin` made the root process load a library named by the
+  caller.
+- `XDG_CURRENT_DESKTOP` and `QT_QPA_PLATFORMTHEME` are no longer passed to the
+  root process: they could select the GTK 3 theme plugin, which loads modules
+  named by the X display's settings. `po7cc` uses Qt's own look instead of the
+  desktop theme.
+- `po7cc` sets its umask, so `/etc/po7ctl` is never created world-writable.
+
 ### Fixed
 
+- The general flags of a saved profile (**Apply these settings at startup**,
+  the low-speed opt-in, which halves were recorded) are read back after a
+  restart. They were written under a key QSettings does not find again, so
+  the restore unit never applied anything. Existing files need no change.
+- A fan percentage in the profile that is not a number leaves the channel
+  under firmware control instead of being read as 0 %.
+- `make install` and `make uninstall` quote `DESTDIR`; a path with a space
+  made `rm -rf` act on the part before the space.
+- `make check` syntax-checks every script, not only the first of each list.
+- The EC tools under `research/superio/` refuse to run while `predator_orion`
+  is loaded, since an access in between the driver's index and data write
+  would misdirect its PWM value.
+- `po7probe`: a failed load removes its debugfs files and buffers.
+  `make -C research/probe run` requests the sweep it reports on.
 - Percent and PWM are rounded to nearest in both directions. 50 % used to be
   written as PWM 127 and read back as 49 %, in `po7ctl` and in `po7cc`.
 - `po7cc --restore` honours **Apply these settings at startup**. The unit used
