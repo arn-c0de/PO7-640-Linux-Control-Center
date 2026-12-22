@@ -91,6 +91,26 @@ All notable changes to this project are listed here.
   rounding, the LED wire format, profile loading and clamping, the
   captured/not-captured bookkeeping and the session hand-over.
 
+### Changed
+
+- The kernel module uses scope-based locking and therefore needs Linux 6.5 or
+  newer to build.
+- Internal clean-up without a change in behaviour: Acer's shipped lighting
+  profile, the table of fields each effect takes and the stored behaviour of a
+  zone each exist once instead of in several copies; the GUI's logic is built
+  once and linked into both the program and its tests; `po7ctl` and the
+  research scripts share their group, attribute and probe checks.
+- The project has one version, the one in `kernel/dkms.conf`: `po7cc` reads it
+  from there at build time, and `make check` fails when the Arch recipe says
+  something else.
+- `po7probe` registers one WMI driver for all six interfaces instead of one
+  each. The debugfs files and the module parameters are unchanged.
+- DKMS trees now hold a `Kbuild` file instead of the wrapper `Makefile`; the
+  two kernel modules share that wrapper (`mk/kmod.mk`).
+- `ecmon` and `pwmtest` round duty percentages to nearest, like `po7ctl` and
+  the GUI, and `ecmon` also stops cleanly on `SIGHUP`.
+- `gui.sh` starts the program through the same launcher as an installed copy.
+
 ## [0.1.0] – 2026-11-28
 
 Initial release. Tested on one machine: Predator PO7-640, BIOS R01-B0.
