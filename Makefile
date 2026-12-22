@@ -40,12 +40,12 @@ tools:
 install: tools
 	@command -v dkms >/dev/null || { \
 		echo "dkms is missing: sudo apt install dkms"; exit 1; }
-	install -d $(DESTDIR)$(DKMS_SRC)
+	install -d "$(DESTDIR)$(DKMS_SRC)"
 	install -m644 kernel/predator_orion.c kernel/Makefile kernel/dkms.conf \
-		$(DESTDIR)$(DKMS_SRC)/
-	install -Dm755 tools/po7ctl $(DESTDIR)$(PREFIX)/bin/po7ctl
-	install -d $(DESTDIR)/etc/modules-load.d
-	printf '%s\n' predator_orion > $(DESTDIR)/etc/modules-load.d/predator-orion.conf
+		"$(DESTDIR)$(DKMS_SRC)/"
+	install -Dm755 tools/po7ctl "$(DESTDIR)$(PREFIX)/bin/po7ctl"
+	install -d "$(DESTDIR)/etc/modules-load.d"
+	printf '%s\n' predator_orion > "$(DESTDIR)/etc/modules-load.d/predator-orion.conf"
 	@# With DESTDIR set we are staging for a package: register nothing, the
 	@# dkms trigger of the package does that on the target machine.
 	@[ -z "$(DESTDIR)" ] || exit 0; \
@@ -72,10 +72,10 @@ install: tools
 # One-shot install of a module built here, for the running kernel only. Kept
 # for machines without DKMS; it does not survive a kernel update.
 install-static: all
-	install -Dm644 kernel/predator_orion.ko $(DESTDIR)$(MODDIR)/predator_orion.ko
-	install -Dm755 tools/po7ctl $(DESTDIR)$(PREFIX)/bin/po7ctl
-	install -d $(DESTDIR)/etc/modules-load.d
-	printf '%s\n' predator_orion > $(DESTDIR)/etc/modules-load.d/predator-orion.conf
+	install -Dm644 kernel/predator_orion.ko "$(DESTDIR)$(MODDIR)/predator_orion.ko"
+	install -Dm755 tools/po7ctl "$(DESTDIR)$(PREFIX)/bin/po7ctl"
+	install -d "$(DESTDIR)/etc/modules-load.d"
+	printf '%s\n' predator_orion > "$(DESTDIR)/etc/modules-load.d/predator-orion.conf"
 	@if [ -z "$(DESTDIR)" ]; then depmod -a "$(KVER)"; fi
 	@echo
 	@echo "Installed. Load the module now:  sudo modprobe predator_orion"
@@ -115,15 +115,15 @@ uninstall:
 	@# Enabled units would otherwise stay behind as dangling symlinks.
 	@[ -n "$(DESTDIR)" ] || ! command -v systemctl >/dev/null || \
 	  systemctl disable po7cc-restore.service po7cc-led-off.service 2>/dev/null || true
-	rm -rf $(DESTDIR)$(DKMS_SRC)
-	rm -f $(DESTDIR)$(MODDIR)/predator_orion.ko
-	rm -f $(DESTDIR)$(PREFIX)/bin/po7ctl
-	rm -f $(DESTDIR)$(PREFIX)/bin/po7cc $(DESTDIR)$(PREFIX)/bin/po7cc-launcher
-	rm -f $(DESTDIR)$(PREFIX)/share/applications/po7cc.desktop
-	rm -f $(DESTDIR)$(PREFIX)/share/polkit-1/actions/io.github.arn_c0de.po7cc.policy
-	rm -f $(DESTDIR)$(PREFIX)/lib/systemd/system/po7cc-restore.service
-	rm -f $(DESTDIR)$(PREFIX)/lib/systemd/system/po7cc-led-off.service
-	rm -f $(DESTDIR)/etc/modules-load.d/predator-orion.conf
+	rm -rf "$(DESTDIR)$(DKMS_SRC)"
+	rm -f "$(DESTDIR)$(MODDIR)/predator_orion.ko"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/po7ctl"
+	rm -f "$(DESTDIR)$(PREFIX)/bin/po7cc" "$(DESTDIR)$(PREFIX)/bin/po7cc-launcher"
+	rm -f "$(DESTDIR)$(PREFIX)/share/applications/po7cc.desktop"
+	rm -f "$(DESTDIR)$(PREFIX)/share/polkit-1/actions/io.github.arn_c0de.po7cc.policy"
+	rm -f "$(DESTDIR)$(PREFIX)/lib/systemd/system/po7cc-restore.service"
+	rm -f "$(DESTDIR)$(PREFIX)/lib/systemd/system/po7cc-led-off.service"
+	rm -f "$(DESTDIR)/etc/modules-load.d/predator-orion.conf"
 	@if [ -z "$(DESTDIR)" ]; then depmod -a "$(KVER)"; fi
 
 # Try it without installing.
@@ -143,9 +143,13 @@ clean:
 check: tools
 	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Wpedantic \
 		-fsyntax-only tools/po7ctl.c
-	sh -n gui.sh gui/po7cc-launcher.in research/led/*.sh research/probe/*.sh \
-		research/superio/*.sh
-	sh -n tools/test-po7ctl.sh packaging/stage.sh packaging/debian/build-deb.sh
+	@# One file per call: sh -n checks its first argument only. The research
+	@# scripts are bash.
+	@for f in gui.sh gui/po7cc-launcher.in tools/test-po7ctl.sh \
+		packaging/stage.sh packaging/debian/build-deb.sh; do \
+		sh -n "$$f" || exit 1; done
+	@for f in research/led/*.sh research/probe/*.sh research/superio/*.sh; do \
+		bash -n "$$f" || exit 1; done
 	tools/test-po7ctl.sh
 	cd research/led && ./test-po7-led.sh
 
