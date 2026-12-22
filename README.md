@@ -98,6 +98,7 @@ and plans in [`ROADMAP.md`](ROADMAP.md), and changes per release in
 ## Requirements
 
 - Acer Predator Orion PO7-640 (no other model has been tested)
+- Linux 6.5 or newer
 - Kernel headers and DKMS: `sudo apt install dkms linux-headers-$(uname -r) build-essential`
   (DKMS is what rebuilds the module after a kernel update; without it, see
   `make install-static` below)
@@ -346,6 +347,7 @@ use the same EC ports: `sudo modprobe -r predator_orion` first.
 | `led/ledmap.sh` | read-back check of which LED fields are real |
 | `led/po7-led.sh` | validated six-zone LED control (**writes**) |
 | `led/test-po7-led.sh` | hardware-free payload packing tests |
+| `lib.sh` | checks shared by the exploration scripts (sourced, not run) |
 
 The writing tools save the original state and restore it unconditionally,
 including on `Ctrl-C` and `SIGTERM`. They also refuse to run unless the
