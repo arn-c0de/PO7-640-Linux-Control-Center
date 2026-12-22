@@ -202,6 +202,10 @@ sudo systemctl enable po7cc-restore.service
 ```
 
 That runs `po7cc --restore`, which applies the saved profile without a GUI.
+With the box unticked it does nothing; `po7cc --restore --force` applies the
+profile regardless. Lighting or fans that could not be read when the profile
+or the backup was written — probe or driver not loaded — are left alone on
+restore instead of being reset, and are added the first time they can be read.
 
 Writing needs root, so `po7cc-launcher` starts the program through `pkexec`.
 Started as an ordinary user it still comes up, read-only, and says why. LED

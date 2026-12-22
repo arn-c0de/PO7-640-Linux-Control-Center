@@ -139,6 +139,8 @@ check: tools
 		-fsyntax-only tools/po7ctl.c
 	sh -n gui.sh gui/po7cc-launcher.in research/led/*.sh research/probe/*.sh \
 		research/superio/*.sh
+	sh -n tools/test-po7ctl.sh packaging/stage.sh packaging/debian/build-deb.sh
+	tools/test-po7ctl.sh
 	cd research/led && ./test-po7-led.sh
 
 .PHONY: all kernel tools gui install install-static install-gui status-dkms \
