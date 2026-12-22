@@ -103,6 +103,7 @@ private:
 	QCheckBox *m_allowLowSpeed = nullptr;
 
 	bool m_hadConfig = false;
+	bool m_backupComplete = false;
 	QTimer *m_fanTimer = nullptr;
 	QTimer *m_blinkTimer = nullptr;
 	int m_blinkZone = -1;

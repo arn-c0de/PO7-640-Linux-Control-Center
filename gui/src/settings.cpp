@@ -316,9 +316,12 @@ void Settings::copyLighting(const Settings &other)
 		this->zone(zone).setBehavior(other.zone(zone));
 }
 
-bool Settings::updateBackup(const QString &path, const Settings &found)
+bool Settings::updateBackup(const QString &path, const Settings &found,
+			    bool *complete)
 {
 	Settings backup;
+	bool written = false;
+	bool onDisk = false;
 
 	/*
 	 * A backup taken while the probe or the driver was missing only covers
@@ -326,8 +329,19 @@ bool Settings::updateBackup(const QString &path, const Settings &found)
 	 * read - nothing has written to it before that, so it is still the
 	 * original state.
 	 */
-	if (!backup.load(path))
-		return (found.hasLighting() || found.hasFans()) && found.save(path);
+	if (!backup.load(path)) {
+		backup = found;
+		written = (found.hasLighting() || found.hasFans()) &&
+			  found.save(path);
+		onDisk = written;
+	} else if (backup.adoptMissing(found)) {
+		written = backup.save(path);
+		onDisk = written;
+	} else {
+		onDisk = true;
+	}
 
-	return backup.adoptMissing(found) && backup.save(path);
+	if (complete)
+		*complete = onDisk && backup.hasLighting() && backup.hasFans();
+	return written;
 }

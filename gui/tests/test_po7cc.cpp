@@ -366,19 +366,33 @@ private slots:
 		const QString path = dir.filePath(QStringLiteral("backup.conf"));
 		const QString copy = dir.filePath(QStringLiteral("copy.conf"));
 
+		bool complete = true;
+
 		/* Nothing could be read: no file, so a later run can still back up. */
-		QVERIFY(!Settings::updateBackup(path, Settings()));
+		QVERIFY(!Settings::updateBackup(path, Settings(), &complete));
 		QVERIFY(!QFile::exists(path));
+		QVERIFY(!complete);
 
 		/* First run with only the fan driver loaded. */
+		complete = true;
 		QVERIFY(Settings::updateBackup(
-			path, fansOnly(dir.filePath(QStringLiteral("f.conf")), 60)));
+			path, fansOnly(dir.filePath(QStringLiteral("f.conf")), 60),
+			&complete));
+		QVERIFY(!complete);
+
+		/* Still no probe: nothing to add, and still not complete. */
+		complete = true;
+		QVERIFY(!Settings::updateBackup(
+			path, fansOnly(dir.filePath(QStringLiteral("g.conf")), 70),
+			&complete));
+		QVERIFY(!complete);
 
 		/* Later the probe is there too: lighting is added, fans are kept. */
 		Settings later = Settings::acerDefaults();
 		later.zone(1).color = QColor(Qt::green);
 		later.fan(2).percent = 90;
-		QVERIFY(Settings::updateBackup(path, later));
+		QVERIFY(Settings::updateBackup(path, later, &complete));
+		QVERIFY(complete);
 
 		QVERIFY(QFile::copy(path, copy));
 		Settings backup;
@@ -393,7 +407,9 @@ private slots:
 		Settings changed = Settings::acerDefaults();
 		changed.zone(1).color = QColor(Qt::blue);
 		const QByteArray before = contents(path);
-		QVERIFY(!Settings::updateBackup(path, changed));
+		complete = false;
+		QVERIFY(!Settings::updateBackup(path, changed, &complete));
+		QVERIFY(complete);
 		QCOMPARE(contents(path), before);
 	}
 
@@ -404,7 +420,9 @@ private slots:
 
 		Settings found = Settings::acerDefaults();
 		found.zone(4).color = QColor(Qt::magenta);
-		QVERIFY(Settings::updateBackup(path, found));
+		bool complete = false;
+		QVERIFY(Settings::updateBackup(path, found, &complete));
+		QVERIFY(complete);
 
 		Settings backup;
 		QVERIFY(backup.load(path));
