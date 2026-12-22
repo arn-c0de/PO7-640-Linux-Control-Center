@@ -25,6 +25,7 @@
 #include <linux/hwmon.h>
 #include <linux/io.h>
 #include <linux/ioport.h>
+#include <linux/lockdep.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
@@ -81,7 +82,8 @@ static const u8 reg_temp[PO7_NUM_TEMPS]   = { 0x29, 0x2a, 0x2b, 0x2c };
 
 static bool force;
 module_param(force, bool, 0444);
-MODULE_PARM_DESC(force, "claim the register range even on ACPI conflict");
+MODULE_PARM_DESC(force,
+		 "use the register range even when another driver has claimed it");
 
 static bool ignore_dmi;
 module_param(ignore_dmi, bool, 0444);
@@ -150,13 +152,21 @@ static void superio_exit(void)
 
 /* --- EC register access --- */
 
+/* Index/data pair; the caller holds data->lock. */
+static u8 __po7_ec_read(struct po7_data *data, u8 reg)
+{
+	lockdep_assert_held(&data->lock);
+
+	outb(reg, data->ec_base + EC_ADDR_OFFSET);
+	return inb(data->ec_base + EC_DATA_OFFSET);
+}
+
 static u8 po7_ec_read(struct po7_data *data, u8 reg)
 {
 	u8 val;
 
 	mutex_lock(&data->lock);
-	outb(reg, data->ec_base + EC_ADDR_OFFSET);
-	val = inb(data->ec_base + EC_DATA_OFFSET);
+	val = __po7_ec_read(data, reg);
 	mutex_unlock(&data->lock);
 
 	return val;
@@ -170,10 +180,27 @@ static void po7_ec_write(struct po7_data *data, u8 reg, u8 val)
 	mutex_unlock(&data->lock);
 }
 
+/*
+ * The count is split across two registers that the chip updates on its own.
+ * Both halves are read under one lock so no other access can slip in between,
+ * and the high byte is read again afterwards: if it moved, the low byte may
+ * belong to either count, so the pair is read once more.
+ */
 static unsigned int po7_read_tach(struct po7_data *data, int fan)
 {
-	return (po7_ec_read(data, reg_tach_hi[fan]) << 8) |
-		po7_ec_read(data, reg_tach_lo[fan]);
+	u8 hi, lo, again;
+
+	mutex_lock(&data->lock);
+	hi = __po7_ec_read(data, reg_tach_hi[fan]);
+	lo = __po7_ec_read(data, reg_tach_lo[fan]);
+	again = __po7_ec_read(data, reg_tach_hi[fan]);
+	if (again != hi) {
+		hi = again;
+		lo = __po7_ec_read(data, reg_tach_lo[fan]);
+	}
+	mutex_unlock(&data->lock);
+
+	return (hi << 8) | lo;
 }
 
 /*
@@ -229,6 +256,8 @@ static int po7_read(struct device *dev, enum hwmon_sensor_types type, u32 attr,
 
 	switch (type) {
 	case hwmon_fan:
+		if (attr != hwmon_fan_input)
+			return -EOPNOTSUPP;
 		tach = po7_read_tach(data, channel);
 		/* 0 and 0xffff mark an unpopulated header. */
 		if (tach == 0 || tach == 0xffff)
@@ -252,7 +281,10 @@ static int po7_read(struct device *dev, enum hwmon_sensor_types type, u32 attr,
 		}
 
 	case hwmon_temp:
-		*val = (long)po7_ec_read(data, reg_temp[channel]) * 1000;
+		if (attr != hwmon_temp_input)
+			return -EOPNOTSUPP;
+		/* Two's complement degrees Celsius, as on every ITE EC. */
+		*val = (long)(s8)po7_ec_read(data, reg_temp[channel]) * 1000;
 		return 0;
 
 	default:
@@ -497,5 +529,6 @@ static void __exit po7_exit(void)
 module_init(po7_init);
 module_exit(po7_exit);
 
+MODULE_AUTHOR("arn-c0de <arn-c0de@protonmail.com>");
 MODULE_DESCRIPTION("Fan and temperature control for Acer Predator Orion PO7-640");
 MODULE_LICENSE("GPL");
