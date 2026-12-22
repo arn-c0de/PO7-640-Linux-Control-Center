@@ -32,6 +32,7 @@
 
 #define MAX_FANS	4
 #define MAX_ZONES	6
+#define MAX_TEMPS	4
 #define MAX_GROUPS	32
 #define MAX_MEMBERS	16
 #define MAX_NAME	32	/* including the terminator */
@@ -43,6 +44,15 @@
 #define ARRAY_SIZE(a)	(sizeof(a) / sizeof((a)[0]))
 
 enum domain { DOM_FAN, DOM_LED };
+
+/* What a group can hold: its keyword in the config file and the id range. */
+static const struct {
+	const char *name;
+	int max_id;
+} domains[] = {
+	[DOM_FAN] = { "fan", MAX_FANS },
+	[DOM_LED] = { "led", MAX_ZONES },
+};
 
 /*
  * Strict decimal parse. atoi() cannot report failure: it returns 0 for "abc",
@@ -71,13 +81,13 @@ static int parse_int(const char *text, int *out)
 /* Returns 0 on a known domain name, -1 otherwise. */
 static int parse_domain(const char *text, enum domain *out)
 {
-	if (!strcmp(text, "fan")) {
-		*out = DOM_FAN;
-		return 0;
-	}
-	if (!strcmp(text, "led")) {
-		*out = DOM_LED;
-		return 0;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(domains); i++) {
+		if (!strcmp(text, domains[i].name)) {
+			*out = (enum domain)i;
+			return 0;
+		}
 	}
 	return -1;
 }
@@ -167,19 +177,29 @@ static int write_sysfs(const char *path, long val)
 	return fclose(f) ? -1 : 0;
 }
 
-static int attr_read(const char *attr, long *out)
+/*
+ * Per-channel attributes of our hwmon device, named <kind><channel><suffix>:
+ * "pwm", 2, "_enable" is pwm2_enable.
+ */
+static void attr_path(char *path, size_t size, const char *kind, int channel,
+		      const char *suffix)
+{
+	snprintf(path, size, "%s/%s%d%s", hwmon_path, kind, channel, suffix);
+}
+
+static int attr_read(const char *kind, int channel, const char *suffix, long *out)
 {
 	char path[512];
 
-	snprintf(path, sizeof(path), "%s/%s", hwmon_path, attr);
+	attr_path(path, sizeof(path), kind, channel, suffix);
 	return read_sysfs(path, out);
 }
 
-static int attr_write(const char *attr, long val)
+static int attr_write(const char *kind, int channel, const char *suffix, long val)
 {
 	char path[512];
 
-	snprintf(path, sizeof(path), "%s/%s", hwmon_path, attr);
+	attr_path(path, sizeof(path), kind, channel, suffix);
 	return write_sysfs(path, val);
 }
 
@@ -222,6 +242,31 @@ static void find_hwmon(void)
 
 /* --- group handling --- */
 
+/*
+ * Walks a comma-separated id list in place, strtok_r style: pass the list on
+ * the first call and NULL afterwards. Returns the token, or NULL at the end.
+ * *id is the number, or 0 when the token is not an id within 1..max_id - no
+ * valid id is 0.
+ */
+static const char *next_id(char *list, char **save, int max_id, int *id)
+{
+	const char *tok = strtok_r(list, ",", save);
+
+	if (tok && (parse_int(tok, id) || *id < 1 || *id > max_id))
+		*id = 0;
+	return tok;
+}
+
+/* "2,3,4" and a newline. */
+static void print_members(FILE *f, const struct group *g)
+{
+	int i;
+
+	for (i = 0; i < g->count; i++)
+		fprintf(f, "%s%d", i ? "," : "", g->members[i]);
+	fprintf(f, "\n");
+}
+
 static void groups_load(void)
 {
 	char line[256];
@@ -233,8 +278,9 @@ static void groups_load(void)
 	while (fgets(line, sizeof(line), f)) {
 		struct group *g;
 		char dom[8], name[MAX_NAME], members[MAX_SELECTOR];
-		char *tok, *save;
-		int max_id;
+		const char *tok;
+		char *save;
+		int id;
 
 		/*
 		 * A line that does not fit is dropped as a whole. Parsing the
@@ -283,14 +329,12 @@ static void groups_load(void)
 		 * get the same validation as command line input rather than
 		 * being trusted.
 		 */
-		max_id = (g->domain == DOM_LED) ? MAX_ZONES : MAX_FANS;
-		for (tok = strtok_r(members, ",", &save); tok;
-		     tok = strtok_r(NULL, ",", &save)) {
-			int id;
-
+		for (tok = next_id(members, &save, domains[g->domain].max_id, &id);
+		     tok;
+		     tok = next_id(NULL, &save, domains[g->domain].max_id, &id)) {
 			if (g->count >= MAX_MEMBERS)
 				break;
-			if (parse_int(tok, &id) || id < 1 || id > max_id) {
+			if (!id) {
 				fprintf(stderr,
 					"po7ctl: %s: group '%s' has invalid id '%s', skipped\n",
 					CONFIG_FILE, g->name, tok);
@@ -315,7 +359,7 @@ static void groups_save(void)
 {
 	static const char tmp[] = CONFIG_FILE ".tmp";
 	FILE *f;
-	int fd, i, j, failed;
+	int fd, i, failed;
 
 	if (mkdir(CONFIG_DIR, 0755) && errno != EEXIST)
 		die("cannot create %s: %s - run as root?",
@@ -339,11 +383,8 @@ static void groups_save(void)
 
 	fprintf(f, "# po7ctl groups. Format: <fan|led> <name> <id,id,...>\n");
 	for (i = 0; i < group_count; i++) {
-		fprintf(f, "%s %s ", groups[i].domain == DOM_LED ? "led" : "fan",
-			groups[i].name);
-		for (j = 0; j < groups[i].count; j++)
-			fprintf(f, "%s%d", j ? "," : "", groups[i].members[j]);
-		fprintf(f, "\n");
+		fprintf(f, "%s %s ", domains[groups[i].domain].name, groups[i].name);
+		print_members(f, &groups[i]);
 	}
 
 	failed = fflush(f) || ferror(f) || fsync(fd);
@@ -377,18 +418,17 @@ static struct group *group_find(const char *name, enum domain dom)
  */
 static int parse_id_list(const char *list, int *out, size_t cap, int max_id)
 {
-	char buf[MAX_SELECTOR], *tok, *save;
-	int n = 0;
+	char buf[MAX_SELECTOR], *save;
+	const char *tok;
+	int n = 0, id;
 
 	if (strlen(list) >= sizeof(buf))
 		die("id list is too long");
 
 	snprintf(buf, sizeof(buf), "%s", list);
-	for (tok = strtok_r(buf, ",", &save); tok;
-	     tok = strtok_r(NULL, ",", &save)) {
-		int id;
-
-		if (parse_int(tok, &id) || id < 1 || id > max_id)
+	for (tok = next_id(buf, &save, max_id, &id); tok;
+	     tok = next_id(NULL, &save, max_id, &id)) {
+		if (!id)
 			die("invalid id '%s' - allowed range is 1 to %d",
 			    tok, max_id);
 		if ((size_t)n >= cap)
@@ -438,27 +478,24 @@ static int resolve(const char *sel, enum domain dom, int *out, size_t cap,
 
 /* --- commands --- */
 
-static void cmd_status(void)
+static void cmd_status(int argc, char **argv)
 {
 	int i;
+
+	(void)argc;
+	(void)argv;
 
 	printf("Fans\n");
 	printf("  Channel  Speed        PWM   Mode\n");
 
 	for (i = 1; i <= MAX_FANS; i++) {
-		char attr[32];
 		long rpm = -1, pwm = 0, mode = 0;
 
-		snprintf(attr, sizeof(attr), "fan%d_input", i);
-		if (attr_read(attr, &rpm))
+		if (attr_read("fan", i, "_input", &rpm))
 			rpm = -1;
-
-		snprintf(attr, sizeof(attr), "pwm%d", i);
-		if (attr_read(attr, &pwm))
+		if (attr_read("pwm", i, "", &pwm))
 			continue;
-
-		snprintf(attr, sizeof(attr), "pwm%d_enable", i);
-		if (attr_read(attr, &mode))
+		if (attr_read("pwm", i, "_enable", &mode))
 			mode = 0;
 
 		printf("  %-8d ", i);
@@ -471,12 +508,10 @@ static void cmd_status(void)
 	}
 
 	printf("\nTemperatures\n ");
-	for (i = 1; i <= 4; i++) {
-		char attr[32];
+	for (i = 1; i <= MAX_TEMPS; i++) {
 		long t;
 
-		snprintf(attr, sizeof(attr), "temp%d_input", i);
-		if (!attr_read(attr, &t))
+		if (!attr_read("temp", i, "_input", &t))
 			printf(" T%d=%ld C", i, t / 1000);
 	}
 	printf("\n");
@@ -484,13 +519,9 @@ static void cmd_status(void)
 	if (group_count) {
 		printf("\nGroups\n");
 		for (i = 0; i < group_count; i++) {
-			int j;
-
 			printf("  %-12s %s  ", groups[i].name,
-			       groups[i].domain == DOM_LED ? "led" : "fan");
-			for (j = 0; j < groups[i].count; j++)
-				printf("%s%d", j ? "," : "", groups[i].members[j]);
-			printf("\n");
+			       domains[groups[i].domain].name);
+			print_members(stdout, &groups[i]);
 		}
 	}
 }
@@ -515,10 +546,7 @@ static void cmd_fan(int argc, char **argv)
 
 	if (!strcmp(value, "auto")) {
 		for (i = 0; i < n; i++) {
-			char attr[32];
-
-			snprintf(attr, sizeof(attr), "pwm%d_enable", ids[i]);
-			if (attr_write(attr, 2))
+			if (attr_write("pwm", ids[i], "_enable", 2))
 				die("channel %d: %s", ids[i], strerror(errno));
 			printf("channel %d -> firmware control\n", ids[i]);
 		}
@@ -536,14 +564,90 @@ static void cmd_fan(int argc, char **argv)
 		    "       Use --force to set it anyway.", percent);
 
 	for (i = 0; i < n; i++) {
-		char attr[32];
 		long pwm = percent_to_pwm(percent);
 
-		snprintf(attr, sizeof(attr), "pwm%d", ids[i]);
-		if (attr_write(attr, pwm))
+		if (attr_write("pwm", ids[i], "", pwm))
 			die("channel %d: %s", ids[i], strerror(errno));
 		printf("channel %d -> %d%% (PWM %ld)\n", ids[i], percent, pwm);
 	}
+}
+
+/* argc and argv start at the subcommand: "add", "rm" or "list". */
+static void group_list(void)
+{
+	int i;
+
+	if (!group_count) {
+		printf("No groups defined.\n"
+		       "Create one with:  po7ctl group add fan front 2,3\n");
+		return;
+	}
+	for (i = 0; i < group_count; i++) {
+		printf("%-12s %-4s ", groups[i].name,
+		       domains[groups[i].domain].name);
+		print_members(stdout, &groups[i]);
+	}
+}
+
+static void group_add(int argc, char **argv)
+{
+	struct group *g;
+	enum domain dom;
+	int ids[MAX_MEMBERS], n, max_id;
+
+	if (argc != 4)
+		die("usage: po7ctl group add <fan|led> <name> <id,id,...>");
+
+	if (parse_domain(argv[1], &dom))
+		die("group type must be 'fan' or 'led', not '%s'", argv[1]);
+	max_id = domains[dom].max_id;
+
+	if (argv[2][0] == '@')
+		die("give the group name without '@' - the @ is only used when referencing it");
+	if (!valid_group_name(argv[2]))
+		die("group name must be 1 to %d characters from A-Z a-z 0-9 . _ -",
+		    MAX_NAME - 1);
+
+	/* Validated in full before anything is changed. */
+	n = parse_id_list(argv[3], ids, ARRAY_SIZE(ids), max_id);
+
+	g = group_find(argv[2], dom);
+	if (!g) {
+		if (group_count >= MAX_GROUPS)
+			die("too many groups (max %d)", MAX_GROUPS);
+		g = &groups[group_count++];
+		snprintf(g->name, sizeof(g->name), "%s", argv[2]);
+		g->domain = dom;
+	}
+	memcpy(g->members, ids, n * sizeof(ids[0]));
+	g->count = n;
+
+	groups_save();
+	printf("group '%s' saved. Reference it as @%s\n", g->name, g->name);
+}
+
+static void group_rm(int argc, char **argv)
+{
+	int i, kept = 0;
+
+	if (argc != 2)
+		die("usage: po7ctl group rm <name>");
+
+	/*
+	 * A fan group and an LED group may share a name, and rm takes
+	 * no type, so it removes both rather than whichever happens to
+	 * come first in the file.
+	 */
+	for (i = 0; i < group_count; i++)
+		if (strcmp(groups[i].name, argv[1]))
+			groups[kept++] = groups[i];
+
+	if (kept == group_count)
+		die("no group '%s'", argv[1]);
+
+	group_count = kept;
+	groups_save();
+	printf("group '%s' deleted.\n", argv[1]);
 }
 
 static void cmd_group(int argc, char **argv)
@@ -551,86 +655,14 @@ static void cmd_group(int argc, char **argv)
 	if (argc < 1)
 		die("usage: po7ctl group <add|rm|list> ...");
 
-	if (!strcmp(argv[0], "list")) {
-		int i, j;
-
-		if (!group_count) {
-			printf("No groups defined.\n"
-			       "Create one with:  po7ctl group add fan front 2,3\n");
-			return;
-		}
-		for (i = 0; i < group_count; i++) {
-			printf("%-12s %-4s ", groups[i].name,
-			       groups[i].domain == DOM_LED ? "led" : "fan");
-			for (j = 0; j < groups[i].count; j++)
-				printf("%s%d", j ? "," : "", groups[i].members[j]);
-			printf("\n");
-		}
-		return;
-	}
-
-	if (!strcmp(argv[0], "add")) {
-		struct group *g;
-		enum domain dom;
-		int ids[MAX_MEMBERS], n, max_id;
-
-		if (argc != 4)
-			die("usage: po7ctl group add <fan|led> <name> <id,id,...>");
-
-		if (parse_domain(argv[1], &dom))
-			die("group type must be 'fan' or 'led', not '%s'", argv[1]);
-		max_id = (dom == DOM_LED) ? MAX_ZONES : MAX_FANS;
-
-		if (argv[2][0] == '@')
-			die("give the group name without '@' - the @ is only used when referencing it");
-		if (!valid_group_name(argv[2]))
-			die("group name must be 1 to %d characters from A-Z a-z 0-9 . _ -",
-			    MAX_NAME - 1);
-
-		/* Validated in full before anything is changed. */
-		n = parse_id_list(argv[3], ids, ARRAY_SIZE(ids), max_id);
-
-		g = group_find(argv[2], dom);
-		if (!g) {
-			if (group_count >= MAX_GROUPS)
-				die("too many groups (max %d)", MAX_GROUPS);
-			g = &groups[group_count++];
-			snprintf(g->name, sizeof(g->name), "%s", argv[2]);
-			g->domain = dom;
-		}
-		memcpy(g->members, ids, n * sizeof(ids[0]));
-		g->count = n;
-
-		groups_save();
-		printf("group '%s' saved. Reference it as @%s\n", g->name, g->name);
-		return;
-	}
-
-	if (!strcmp(argv[0], "rm")) {
-		int i, kept = 0;
-
-		if (argc != 2)
-			die("usage: po7ctl group rm <name>");
-
-		/*
-		 * A fan group and an LED group may share a name, and rm takes
-		 * no type, so it removes both rather than whichever happens to
-		 * come first in the file.
-		 */
-		for (i = 0; i < group_count; i++)
-			if (strcmp(groups[i].name, argv[1]))
-				groups[kept++] = groups[i];
-
-		if (kept == group_count)
-			die("no group '%s'", argv[1]);
-
-		group_count = kept;
-		groups_save();
-		printf("group '%s' deleted.\n", argv[1]);
-		return;
-	}
-
-	die("unknown subcommand '%s'", argv[0]);
+	if (!strcmp(argv[0], "list"))
+		group_list();
+	else if (!strcmp(argv[0], "add"))
+		group_add(argc, argv);
+	else if (!strcmp(argv[0], "rm"))
+		group_rm(argc, argv);
+	else
+		die("unknown subcommand '%s'", argv[0]);
 }
 
 static void usage(void)
@@ -672,31 +704,35 @@ static void usage(void)
 	LOW_SPEED_PERCENT);
 }
 
+static const struct {
+	const char *name;
+	void (*run)(int argc, char **argv);
+	int needs_driver;	/* 'group' works without the kernel module */
+} commands[] = {
+	{ "status", cmd_status, 1 },
+	{ "fan",    cmd_fan,    1 },
+	{ "group",  cmd_group,  0 },
+};
+
 int main(int argc, char **argv)
 {
+	size_t i;
+
 	if (argc < 2 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
 		usage();
 		return 0;
 	}
 
-	if (strcmp(argv[1], "group") && strcmp(argv[1], "status") &&
-	    strcmp(argv[1], "fan"))
+	for (i = 0; i < ARRAY_SIZE(commands); i++)
+		if (!strcmp(argv[1], commands[i].name))
+			break;
+	if (i == ARRAY_SIZE(commands))
 		die("unknown command '%s'. Help: po7ctl --help", argv[1]);
 
 	groups_load();
+	if (commands[i].needs_driver)
+		find_hwmon();
 
-	/* 'group' does not need the kernel module. */
-	if (!strcmp(argv[1], "group")) {
-		cmd_group(argc - 2, argv + 2);
-		return 0;
-	}
-
-	find_hwmon();
-
-	if (!strcmp(argv[1], "status"))
-		cmd_status();
-	else
-		cmd_fan(argc - 2, argv + 2);
-
+	commands[i].run(argc - 2, argv + 2);
 	return 0;
 }
