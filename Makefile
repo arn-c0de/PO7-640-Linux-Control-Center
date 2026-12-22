@@ -6,6 +6,8 @@
 #   sudo make install    install via DKMS, rebuilt on every kernel update
 #   sudo make load       try it without installing
 #   make gui             build the Qt front end (needs Qt 6 and CMake)
+#   make check           hardware-free checks of the CLI and the scripts
+#   make check-gui       hardware-free tests of the GUI's logic
 #   sudo make install-gui
 
 PREFIX  ?= /usr/local
@@ -118,6 +120,7 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/po7ctl
 	rm -f $(DESTDIR)$(PREFIX)/bin/po7cc $(DESTDIR)$(PREFIX)/bin/po7cc-launcher
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/po7cc.desktop
+	rm -f $(DESTDIR)$(PREFIX)/share/polkit-1/actions/io.github.arn_c0de.po7cc.policy
 	rm -f $(DESTDIR)$(PREFIX)/lib/systemd/system/po7cc-restore.service
 	rm -f $(DESTDIR)$(PREFIX)/lib/systemd/system/po7cc-led-off.service
 	rm -f $(DESTDIR)/etc/modules-load.d/predator-orion.conf
@@ -146,5 +149,9 @@ check: tools
 	tools/test-po7ctl.sh
 	cd research/led && ./test-po7-led.sh
 
+# Hardware-free tests of the GUI's logic; needs Qt 6 including its test module.
+check-gui: gui
+	ctest --test-dir gui/build --output-on-failure
+
 .PHONY: all kernel tools gui install install-static install-gui status-dkms \
-	uninstall load unload clean check
+	uninstall load unload clean check check-gui

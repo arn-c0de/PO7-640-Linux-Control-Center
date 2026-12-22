@@ -33,6 +33,7 @@ registers, safety and traceability matter more than broad hardware guesses.
    make check
    make
    make gui
+   make check-gui
    ```
 
    Kernel changes must build without warnings against the headers of the
