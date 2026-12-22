@@ -16,20 +16,21 @@
  */
 #pragma once
 
-#include <QColor>
 #include <QString>
-#include <QVector>
+
+#include <array>
 
 #include "hardware.h"
 
-struct ZoneSetting {
+/* A stored behaviour plus the label the user gave the area. */
+struct ZoneSetting : ZoneBehavior {
 	QString name;
-	bool on = false;
-	int effect = 0;
-	int speed = 0;
-	int duration = 0;
-	int type = 0;
-	QColor color = QColor(0x00, 0xae, 0xc7);
+
+	/* Takes over what the area does and keeps its name. */
+	void setBehavior(const ZoneBehavior &behavior)
+	{
+		ZoneBehavior::operator=(behavior);
+	}
 };
 
 struct FanSetting {
@@ -50,7 +51,6 @@ public:
 
 	bool load(const QString &path);
 	bool save(const QString &path, QString *error = nullptr) const;
-	static bool exists(const QString &path);
 
 	/*
 	 * Which halves of this object describe something real. A snapshot
@@ -69,16 +69,36 @@ public:
 	 */
 	bool adoptMissing(const Settings &other);
 
+	/*
+	 * Copies every half other has captured into this object, whether or
+	 * not this one had it already. Zone names are kept. What this object
+	 * counts as captured does not change: the caller has just written
+	 * other to the hardware, and a half that could not be written there
+	 * stays as unknown as it was.
+	 */
+	void takeOver(const Settings &other);
+
+	/*
+	 * Keeps the backup at path complete: writes found when there is no
+	 * backup yet, and adds a half an earlier backup lacks. A half that is
+	 * already in the file is never touched, so the file keeps describing
+	 * the state before this program wrote anything. Returns true when the
+	 * file was written.
+	 */
+	static bool updateBackup(const QString &path, const Settings &found);
+
 	/* Zone names are user text; kept short enough to fit under a dot. */
 	static constexpr int MaxNameLength = 40;
 
 	/* Writes every captured zone and fan channel back to the hardware. */
 	bool applyTo(LedController &led, FanController &fans, QString *error) const;
 
-	ZoneSetting &zone(int index) { return m_zones[index]; }
-	const ZoneSetting &zone(int index) const { return m_zones[index]; }
-	FanSetting &fan(int channel) { return m_fans[channel]; }
-	const FanSetting &fan(int channel) const { return m_fans[channel]; }
+	ZoneSetting &zone(int index) { return m_zones[size_t(index)]; }
+	const ZoneSetting &zone(int index) const { return m_zones[size_t(index)]; }
+
+	/* Channels are 1-based, like pwmN in sysfs. */
+	FanSetting &fan(int channel) { return m_fans[size_t(channel - 1)]; }
+	const FanSetting &fan(int channel) const { return m_fans[size_t(channel - 1)]; }
 
 	bool applyAtStartup() const { return m_applyAtStartup; }
 	void setApplyAtStartup(bool on) { m_applyAtStartup = on; }
@@ -98,8 +118,11 @@ public:
 	Settings();
 
 private:
-	QVector<ZoneSetting> m_zones;
-	QVector<FanSetting> m_fans;      /* index 0 unused, channels are 1-based */
+	void copyLighting(const Settings &other);
+	void copyFans(const Settings &other) { m_fans = other.m_fans; }
+
+	std::array<ZoneSetting, LedController::ZoneCount> m_zones;
+	std::array<FanSetting, FanController::ChannelCount> m_fans;
 	bool m_applyAtStartup = false;
 	bool m_allowLowSpeed = false;
 	bool m_hasLighting = false;

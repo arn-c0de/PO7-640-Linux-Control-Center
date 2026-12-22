@@ -9,20 +9,7 @@ After=systemd-modules-load.service
 Type=oneshot
 ExecStart=@PO7CC_BIN@ --led-off
 
-# The program runs as root and only needs sysfs, debugfs and its own
-# configuration. /sys stays writable under ProtectSystem=strict; everything
-# else is read-only or out of reach.
-NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateNetwork=yes
-RestrictAddressFamilies=AF_UNIX
-RestrictNamespaces=yes
-RestrictRealtime=yes
-RestrictSUIDSGID=yes
-LockPersonality=yes
-SystemCallArchitectures=native
+@PO7CC_HARDENING@
 
 [Install]
 WantedBy=multi-user.target

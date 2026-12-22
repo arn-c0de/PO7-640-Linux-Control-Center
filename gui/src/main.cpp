@@ -51,9 +51,8 @@ static int restoreSavedSettings(bool force)
 	LedController led;
 	FanController fans;
 
-	QString why;
-	if (settings.hasLighting() && !led.available(&why))
-		err << "po7cc: lighting skipped: " << why << "\n";
+	if (settings.hasLighting() && !led.available())
+		err << "po7cc: lighting skipped: " << led.whyUnavailable() << "\n";
 
 	/*
 	 * Lighting is optional here - it needs the research probe, and the
@@ -81,19 +80,18 @@ static int turnLightingOff()
 	QTextStream err(stderr);
 	QTextStream out(stdout);
 	LedController led;
-	QString why;
 
-	if (!led.available(&why)) {
-		err << "po7cc: cannot switch lighting off: " << why << "\n";
+	if (!led.available()) {
+		err << "po7cc: cannot switch lighting off: "
+		    << led.whyUnavailable() << "\n";
 		return 1;
 	}
 
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 		/* Keep the normal Acer effect parameters; only change the status. */
-		const int effect = zone == 0 ? 1 : 0;
-		const int speed = zone == 0 ? 5 : 0;
-		const int duration = zone == 0 ? 5 : 0;
-		if (!led.setBehavior(zone, false, effect, speed, duration, 0)) {
+		ZoneBehavior behavior = LedController::acerDefault(zone);
+		behavior.on = false;
+		if (!led.setBehavior(zone, behavior)) {
 			err << "po7cc: cannot switch zone " << zone << " off: "
 			    << led.lastError() << "\n";
 			return 1;

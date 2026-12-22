@@ -13,6 +13,8 @@
 #include <QVector>
 #include <QWidget>
 
+#include <array>
+
 #include "hardware.h"
 
 class ZoneView : public QWidget {
@@ -26,8 +28,12 @@ public:
 	void selectAll();
 
 	void setZoneState(int zone, const ZoneState &state);
+
+	/*
+	 * The label drawn under a dot. The names themselves belong to the
+	 * profile; the view only shows what it is given.
+	 */
 	void setZoneName(int zone, const QString &name);
-	QString zoneName(int zone) const;
 
 	/* Draws the zone at full brightness regardless of its real state. */
 	void setHighlight(int zone) { m_highlight = zone; update(); }
@@ -44,11 +50,13 @@ protected:
 	void mouseDoubleClickEvent(QMouseEvent *event) override;
 
 private:
+	QRectF bodyRect() const;
 	QPointF dotCenter(int zone) const;
 	int zoneAt(const QPointF &pos) const;
+	void selectionEdited();
 
-	QVector<ZoneState> m_states;
-	QVector<QString> m_names;
-	QVector<bool> m_selected;
+	std::array<ZoneState, LedController::ZoneCount> m_states;
+	std::array<QString, LedController::ZoneCount> m_names;
+	std::array<bool, LedController::ZoneCount> m_selected = {};
 	int m_highlight = -1;
 };

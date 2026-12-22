@@ -20,6 +20,9 @@
 
 namespace SessionEnv {
 
+/* True when the launcher may hand this variable over at all. */
+bool isAllowedName(const QByteArray &name);
+
 /* True when NAME=VALUE names an accepted variable with a plausible value. */
 bool accept(const QByteArray &assignment, QByteArray *name, QByteArray *value);
 

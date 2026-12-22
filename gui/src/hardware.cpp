@@ -6,10 +6,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QVector>
 
 #include <unistd.h>
 
-#include <cmath>
+#include <array>
 
 /* Area bit masks, low 16 bits of the first u64. */
 static const unsigned char kZoneMask[LedController::ZoneCount] = {
@@ -31,43 +32,39 @@ LedController::LedController(const QString &callPath)
 {
 }
 
-bool LedController::available(QString *why) const
+QString LedController::whyUnavailable() const
 {
 	/*
 	 * /sys/kernel/debug is 0700 root, so an unprivileged process cannot even
 	 * traverse it and every stat() below would claim the file is missing.
 	 * Say what is actually wrong instead.
 	 */
-	if (geteuid() != 0) {
-		if (why)
-			*why = QObject::tr("Not running as root: lighting is read-only. "
-					   "Start the program with po7cc-launcher.");
-		return false;
-	}
+	if (geteuid() != 0)
+		return QObject::tr("Not running as root: lighting is read-only. "
+				   "Start the program with po7cc-launcher.");
 
-	QFileInfo info(m_callPath);
+	const QFileInfo info(m_callPath);
 
-	if (!info.exists()) {
-		if (why)
-			*why = QObject::tr("%1 is missing. Load the probe with:\n"
-					   "sudo make -C research/probe load-rw")
-				       .arg(m_callPath);
-		return false;
-	}
-	if (!info.isWritable()) {
-		if (why)
-			*why = QObject::tr("%1 is not writable. Start this program as root.")
-				       .arg(m_callPath);
-		return false;
-	}
-	return true;
+	if (!info.exists())
+		return QObject::tr("%1 is missing. Load the probe with:\n"
+				   "sudo make -C research/probe load-rw")
+			.arg(m_callPath);
+	if (!info.isWritable())
+		return QObject::tr("%1 is not writable. Start this program as root.")
+			.arg(m_callPath);
+	return QString();
 }
 
-bool LedController::call(int method, int length, const QString &payload,
-			 QString *reply)
+/*
+ * The probe takes "<method> <length> <hex bytes>". Building the line from the
+ * bytes themselves keeps the length and the digits in step: a field can never
+ * come out a digit too wide and shift everything behind it.
+ */
+bool LedController::call(int method, const QByteArray &input, QString *reply)
 {
-	const QString line = QStringLiteral("%1 %2 %3\n")
-				     .arg(method).arg(length).arg(payload);
+	const QByteArray line = QByteArray::number(method) + ' ' +
+				QByteArray::number(input.size()) + ' ' +
+				input.toHex() + '\n';
 
 	QFile out(m_callPath);
 	if (!out.open(QIODevice::WriteOnly)) {
@@ -75,12 +72,11 @@ bool LedController::call(int method, int length, const QString &payload,
 				  .arg(m_callPath, out.errorString());
 		return false;
 	}
-	const QByteArray bytes = line.toLatin1();
-	const qint64 written = out.write(bytes);
+	const qint64 written = out.write(line);
 	const bool flushed = out.flush();
 	out.close();
 
-	if (written != bytes.size() || !flushed) {
+	if (written != line.size() || !flushed) {
 		m_error = QObject::tr("WMI method %1 rejected: %2")
 				  .arg(method).arg(out.errorString());
 		return false;
@@ -105,61 +101,56 @@ bool LedController::call(int method, int length, const QString &payload,
 	return true;
 }
 
+/* Every method starts with the u16 area mask; the rest is zero until set. */
+static QByteArray zoneInput(int zone, int size)
+{
+	QByteArray input(size, '\0');
+	input[0] = char(kZoneMask[zone]);
+	return input;
+}
+
 /*
  * SetGamingLedBehavior (method 5), ten input bytes:
  *   u16 area mask, u8 status, u16 effect | 0x0700, u8 speed, u8 duration,
  *   u8 type, u16 reserved
  */
-bool LedController::setBehavior(int zone, bool on, int effect,
-				int speed, int duration, int type)
+bool LedController::setBehavior(int zone, const ZoneBehavior &behavior)
 {
-	if (zone < 0 || zone >= ZoneCount)
+	if (!validZone(zone))
 		return false;
 
-	/*
-	 * Every field is one byte on the wire and is formatted with two hex
-	 * digits. A value that does not fit produces a third digit, which
-	 * shifts everything after it and sends a different command than the
-	 * one asked for - so refuse rather than pack it.
-	 */
-	if (effect < 0 || effect > MaxEffect) {
+	/* The effect is one byte on the wire; refuse what does not fit. */
+	if (behavior.effect < 0 || behavior.effect > MaxEffect) {
 		m_error = QObject::tr("effect %1 is out of range (0 to %2)")
-				  .arg(effect).arg(MaxEffect);
+				  .arg(behavior.effect).arg(MaxEffect);
 		return false;
 	}
 
-	normalizeEffect(effect, &speed, &duration, &type);
+	const ZoneBehavior wire = normalized(behavior);
 
-	const QString payload = QStringLiteral("%1%2%3%4%5%6%7")
-		.arg(kZoneMask[zone], 2, 16, QLatin1Char('0'))
-		.arg(QStringLiteral("00"))
-		.arg(on ? 1 : 0, 2, 16, QLatin1Char('0'))
-		.arg(effect, 2, 16, QLatin1Char('0'))
-		.arg(QStringLiteral("07"))
-		.arg(QStringLiteral("%1%2%3")
-			     .arg(speed, 2, 16, QLatin1Char('0'))
-			     .arg(duration, 2, 16, QLatin1Char('0'))
-			     .arg(type, 2, 16, QLatin1Char('0')))
-		.arg(QStringLiteral("0000"));
+	QByteArray input = zoneInput(zone, 10);
+	input[2] = char(wire.on ? 1 : 0);
+	input[3] = char(wire.effect);
+	input[4] = 0x07;
+	input[5] = char(wire.speed);
+	input[6] = char(wire.duration);
+	input[7] = char(wire.type);
 
-	return call(5, 10, payload, nullptr);
+	return call(5, input, nullptr);
 }
 
 /* SetGamingRgbSetting (method 7): u16 area mask, u8 r, u8 g, u8 b, u8 pad[3] */
 bool LedController::setColor(int zone, const QColor &color)
 {
-	if (zone < 0 || zone >= ZoneCount)
+	if (!validZone(zone))
 		return false;
 
-	const QString payload = QStringLiteral("%1%2%3%4%5%6")
-		.arg(kZoneMask[zone], 2, 16, QLatin1Char('0'))
-		.arg(QStringLiteral("00"))
-		.arg(color.red(), 2, 16, QLatin1Char('0'))
-		.arg(color.green(), 2, 16, QLatin1Char('0'))
-		.arg(color.blue(), 2, 16, QLatin1Char('0'))
-		.arg(QStringLiteral("000000"));
+	QByteArray input = zoneInput(zone, 8);
+	input[2] = char(color.red());
+	input[3] = char(color.green());
+	input[4] = char(color.blue());
 
-	return call(7, 8, payload, nullptr);
+	return call(7, input, nullptr);
 }
 
 /* "gaming method=6 len=8 out=[00 01 01 03 ...]" */
@@ -195,14 +186,11 @@ static QVector<int> parseOutBytes(const QString &reply)
 ZoneState LedController::readState(int zone)
 {
 	ZoneState state;
-	if (zone < 0 || zone >= ZoneCount)
+	if (!validZone(zone))
 		return state;
 
-	const QString mask = QStringLiteral("%1")
-		.arg(kZoneMask[zone], 2, 16, QLatin1Char('0'));
-
 	QString reply;
-	if (call(6, 8, mask + QStringLiteral("00000000000000"), &reply)) {
+	if (call(6, zoneInput(zone, 8), &reply)) {
 		const QVector<int> b = parseOutBytes(reply);
 		if (b.size() >= 8) {
 			state.on       = b[2] != 0;
@@ -214,7 +202,7 @@ ZoneState LedController::readState(int zone)
 		}
 	}
 
-	if (call(8, 4, mask + QStringLiteral("000000"), &reply)) {
+	if (call(8, zoneInput(zone, 4), &reply)) {
 		const QVector<int> b = parseOutBytes(reply);
 		if (b.size() >= 5)
 			state.color = QColor(b[2], b[3], b[4]);
@@ -225,30 +213,73 @@ ZoneState LedController::readState(int zone)
 
 bool LedController::effectSupported(int zone, int effect)
 {
-	if (zone < 0 || zone >= ZoneCount || effect < 0 || effect > MaxEffect)
+	if (!validZone(zone) || effect < 0 || effect > MaxEffect)
 		return false;
 	return (zoneEffectBits(zone) >> effect) & 1u;
 }
 
-QVector<int> LedController::supportedEffects(int zone)
+ZoneBehavior LedController::acerDefault(int zone)
 {
-	QVector<int> list;
-	for (int effect = 0; effect <= MaxEffect; ++effect)
-		if (effectSupported(zone, effect))
-			list.append(effect);
-	return list;
+	ZoneBehavior behavior;
+
+	behavior.on = true;
+	if (zone == 0) {
+		behavior.effect = 1;
+		behavior.speed = 5;
+		behavior.duration = 5;
+	}
+	return behavior;
+}
+
+/*
+ * Which fields each effect takes. One table for the three questions asked of
+ * it: what the sliders offer, and what normalized() zeroes or forces.
+ * research/led/po7-led.sh carries the same table in normalize_effect_fields.
+ */
+enum EffectField : unsigned char {
+	UsesSpeed  = 1,   /* speed and duration always go together */
+	UsesType   = 2,
+	ForcesType = 4,   /* type is sent as 1, not user supplied */
+	Unverified = 8,   /* in no area's capability set; sent as given */
+};
+
+static constexpr std::array<unsigned char, LedController::MaxEffect + 1> kEffectFields = {
+	/*  0 */ 0,
+	/*  1 */ UsesSpeed | UsesType,
+	/*  2 */ UsesSpeed | UsesType,
+	/*  3 */ UsesSpeed | UsesType,
+	/*  4 */ 0,
+	/*  5 */ 0,
+	/*  6 */ UsesSpeed,
+	/*  7 */ UsesSpeed,
+	/*  8 */ UsesSpeed,
+	/*  9 */ UsesSpeed | UsesType,
+	/* 10 */ 0,
+	/* 11 */ 0,
+	/* 12 */ 0,
+	/* 13 */ 0,
+	/* 14 */ 0,
+	/* 15 */ UsesType,
+	/* 16 */ 0,
+	/* 17 */ UsesType,
+	/* 18 */ 0,
+	/* 19 */ UsesSpeed | ForcesType,
+	/* 20 */ UsesSpeed | ForcesType,
+	/* 21 */ Unverified,
+	/* 22 */ Unverified,
+	/* 23 */ Unverified,
+};
+
+static unsigned effectFields(int effect)
+{
+	if (effect < 0 || effect > LedController::MaxEffect)
+		return Unverified;
+	return kEffectFields[size_t(effect)];
 }
 
 bool LedController::effectUsesSpeed(int effect)
 {
-	switch (effect) {
-	case 1: case 2: case 3: case 9:
-	case 6: case 7: case 8:
-	case 19: case 20:
-		return true;
-	default:
-		return false;
-	}
+	return effectFields(effect) & UsesSpeed;
 }
 
 bool LedController::effectUsesDuration(int effect)
@@ -258,38 +289,29 @@ bool LedController::effectUsesDuration(int effect)
 
 bool LedController::effectUsesType(int effect)
 {
-	switch (effect) {
-	case 1: case 2: case 3: case 9:
-	case 15: case 17:
-		return true;
-	default:
-		return false;   /* 19 and 20 are forced to 1, not user supplied */
-	}
+	return effectFields(effect) & UsesType;
 }
 
-void LedController::normalizeEffect(int effect, int *speed, int *duration, int *type)
+ZoneBehavior LedController::normalized(const ZoneBehavior &behavior)
 {
-	switch (effect) {
-	case 0: case 4: case 5: case 10: case 11: case 12:
-	case 13: case 14: case 16: case 18:
-		*speed = 0; *duration = 0; *type = 0;
-		break;
-	case 6: case 7: case 8:
-		*type = 0;
-		break;
-	case 15: case 17:
-		*speed = 0; *duration = 0;
-		break;
-	case 19: case 20:
-		*type = 1;
-		break;
-	default:
-		break;   /* 1, 2, 3, 9 keep every field */
+	const unsigned fields = effectFields(behavior.effect);
+	ZoneBehavior wire = behavior;
+
+	if (!(fields & Unverified)) {
+		if (!(fields & UsesSpeed)) {
+			wire.speed = 0;
+			wire.duration = 0;
+		}
+		if (fields & ForcesType)
+			wire.type = 1;
+		else if (!(fields & UsesType))
+			wire.type = 0;
 	}
 
-	*speed    = qBound(0, *speed, 255);
-	*duration = qBound(0, *duration, 255);
-	*type     = qBound(0, *type, 255);
+	wire.speed    = qBound(0, wire.speed, 255);
+	wire.duration = qBound(0, wire.duration, 255);
+	wire.type     = qBound(0, wire.type, 255);
+	return wire;
 }
 
 static bool isOurHwmon(const QString &dir)
@@ -340,23 +362,20 @@ int FanController::pwmToPercent(long pwm)
 	return int((qBound(0L, pwm, 255L) * 100 + 127) / 255);
 }
 
-bool FanController::readAttr(const QString &attr, long *value)
+std::optional<long> FanController::readAttr(const QString &attr)
 {
 	if (m_path.isEmpty())
-		return false;
+		return std::nullopt;
 
 	QFile file(m_path + QLatin1Char('/') + attr);
 	if (!file.open(QIODevice::ReadOnly))
-		return false;
+		return std::nullopt;
 
 	bool ok = false;
-	const long parsed = QString::fromLatin1(file.readAll()).trimmed().toLong(&ok);
-	file.close();
+	const long value = QString::fromLatin1(file.readAll()).trimmed().toLong(&ok);
 	if (!ok)
-		return false;
-
-	*value = parsed;
-	return true;
+		return std::nullopt;
+	return value;
 }
 
 bool FanController::writeAttr(const QString &attr, long value)
@@ -381,36 +400,31 @@ bool FanController::writeAttr(const QString &attr, long value)
 	return ok;
 }
 
-int FanController::rpm(int channel)
+std::optional<int> FanController::rpm(int channel)
 {
-	long value = 0;
-	if (!readAttr(QStringLiteral("fan%1_input").arg(channel), &value))
-		return -1;
-	return int(value);
+	if (const auto value = readAttr(QStringLiteral("fan%1_input").arg(channel)))
+		return int(*value);
+	return std::nullopt;
 }
 
-int FanController::percent(int channel)
+std::optional<int> FanController::percent(int channel)
 {
-	long value = 0;
-	if (!readAttr(QStringLiteral("pwm%1").arg(channel), &value))
-		return -1;
-	return pwmToPercent(value);
+	if (const auto value = readAttr(QStringLiteral("pwm%1").arg(channel)))
+		return pwmToPercent(*value);
+	return std::nullopt;
 }
 
 bool FanController::isAuto(int channel)
 {
-	long value = 0;
-	if (!readAttr(QStringLiteral("pwm%1_enable").arg(channel), &value))
-		return true;
-	return value != 1;   /* 1 = manual, 2 = firmware */
+	/* 1 = manual, 2 = firmware; unreadable counts as firmware. */
+	return readAttr(QStringLiteral("pwm%1_enable").arg(channel)).value_or(2) != 1;
 }
 
-double FanController::temperature(int index)
+std::optional<double> FanController::temperature(int index)
 {
-	long value = 0;
-	if (!readAttr(QStringLiteral("temp%1_input").arg(index), &value))
-		return std::nan("");
-	return double(value) / 1000.0;
+	if (const auto value = readAttr(QStringLiteral("temp%1_input").arg(index)))
+		return double(*value) / 1000.0;
+	return std::nullopt;
 }
 
 /* Writing pwmN implicitly takes the channel into manual mode. */

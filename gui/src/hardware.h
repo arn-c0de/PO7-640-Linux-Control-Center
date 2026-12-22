@@ -12,23 +12,37 @@
  */
 #pragma once
 
+#include <QByteArray>
 #include <QColor>
 #include <QString>
-#include <QVector>
 
-struct ZoneState {
+#include <optional>
+
+/* Acer's own colour for every area as shipped. */
+inline const QColor kAcerColor(0x00, 0xae, 0xc7);
+
+/* What one lighting area does: the fields of WMI methods 5 and 7. */
+struct ZoneBehavior {
 	bool on = false;
 	int effect = 0;
 	int speed = 0;
 	int duration = 0;
 	int type = 0;
-	QColor color = QColor(0x00, 0xae, 0xc7);
+	QColor color = kAcerColor;
+};
+
+/* A behaviour read back from the hardware; valid is false when that failed. */
+struct ZoneState : ZoneBehavior {
 	bool valid = false;
 };
 
 class LedController {
 public:
 	static constexpr int ZoneCount = 6;
+	static constexpr bool validZone(int zone)
+	{
+		return zone >= 0 && zone < ZoneCount;
+	}
 
 	/* Highest effect id in the capability bit sets of method 4. */
 	static constexpr int MaxEffect = 23;
@@ -36,23 +50,45 @@ public:
 	explicit LedController(const QString &callPath =
 			       QStringLiteral("/sys/kernel/debug/po7probe/call"));
 
-	/* False when po7probe is missing or was loaded without allow_write=1. */
-	bool available(QString *why = nullptr) const;
+	/*
+	 * Empty when the probe can be used; otherwise what is wrong - po7probe
+	 * missing, loaded without allow_write=1, or no root.
+	 */
+	QString whyUnavailable() const;
+	bool available() const { return whyUnavailable().isEmpty(); }
 
+	/* The colour is not part of this call; see setColor(). */
+	bool setBehavior(int zone, const ZoneBehavior &behavior);
 	bool setBehavior(int zone, bool on, int effect,
-			 int speed, int duration, int type);
+			 int speed, int duration, int type)
+	{
+		ZoneBehavior behavior;
+		behavior.on = on;
+		behavior.effect = effect;
+		behavior.speed = speed;
+		behavior.duration = duration;
+		behavior.type = type;
+		return setBehavior(zone, behavior);
+	}
 	bool setColor(int zone, const QColor &color);
 	ZoneState readState(int zone);
 
 	/* From GetLightingPatternArea (method 4) on this board. */
 	static bool effectSupported(int zone, int effect);
-	static QVector<int> supportedEffects(int zone);
 
 	/*
-	 * Fields an effect does not use are sent as zero. A non-zero value
-	 * there is not rejected, but its effect is undefined.
+	 * Acer's shipped profile for one area, switched on: only area 0 runs
+	 * an animation (effect 1, speed 5, duration 5), the rest are static.
 	 */
-	static void normalizeEffect(int effect, int *speed, int *duration, int *type);
+	static ZoneBehavior acerDefault(int zone);
+
+	/*
+	 * The behaviour as it goes on the wire: fields its effect does not use
+	 * are zero, a forced type is set, and everything fits a byte. A
+	 * non-zero value in an unused field is not rejected by the firmware,
+	 * but its effect is undefined.
+	 */
+	static ZoneBehavior normalized(const ZoneBehavior &behavior);
 	static bool effectUsesSpeed(int effect);
 	static bool effectUsesDuration(int effect);
 	static bool effectUsesType(int effect);
@@ -60,7 +96,8 @@ public:
 	QString lastError() const { return m_error; }
 
 private:
-	bool call(int method, int length, const QString &payload, QString *reply);
+	/* Sends the input bytes of one WMI method; reply is optional. */
+	bool call(int method, const QByteArray &input, QString *reply);
 
 	QString m_callPath;
 	QString m_error;
@@ -69,6 +106,7 @@ private:
 class FanController {
 public:
 	static constexpr int ChannelCount = 4;
+	static constexpr int TempCount = 4;
 
 	/* Same floor as po7ctl: lower needs an explicit, saved opt-in. */
 	static constexpr int LowSpeedPercent = 20;
@@ -91,13 +129,12 @@ public:
 	bool refresh();
 
 	bool available() const { return !m_path.isEmpty(); }
-	QString path() const { return m_path; }
 
-	/* -1 when the driver exports no reading (channel 1). */
-	int rpm(int channel);
-	int percent(int channel);
+	/* Empty when the driver exports no reading (rpm of channel 1). */
+	std::optional<int> rpm(int channel);
+	std::optional<int> percent(int channel);
 	bool isAuto(int channel);
-	double temperature(int index);   /* index 1..4, NaN when absent */
+	std::optional<double> temperature(int index);   /* index 1..TempCount */
 
 	bool setPercent(int channel, int percent);
 	bool setAuto(int channel);
@@ -106,7 +143,7 @@ public:
 
 private:
 	bool locate();
-	bool readAttr(const QString &attr, long *value);
+	std::optional<long> readAttr(const QString &attr);
 	bool writeAttr(const QString &attr, long value);
 
 	QString m_path;
