@@ -15,13 +15,18 @@
 #   sudo ./ledsweep.sh pattern     step through patterns 1..8 on zone 1
 #   sudo ./ledsweep.sh color       red/green/blue individually on zone 1
 #   sudo ./ledsweep.sh zones       colour each zone in turn
-#   sudo ./ledsweep.sh field <n>   vary byte <n> of the behaviour block
 #   sudo ./ledsweep.sh restore     restore the initial state
+#
+# PAUSE=<seconds> sets how long each step is shown (default 5).
 
 set -u
 
 CALL=/sys/kernel/debug/po7probe/call
 PAUSE=${PAUSE:-5}
+
+case $PAUSE in
+	"" | *[!0-9]*) echo "ledsweep: PAUSE must be a whole number of seconds" >&2; exit 1 ;;
+esac
 
 TOOL="$(dirname "$0")/po7-led.sh"
 
@@ -90,7 +95,7 @@ restore)
 	;;
 
 *)
-	sed -n '2,24p' "$0"
+	sed -n '4,21p' "$0"
 	exit 1
 	;;
 esac

@@ -62,7 +62,10 @@ NOPASS="0000000000000000000000000000"
 
 # grab <file> <method> <len> <hex> <outfile>
 grab() {
-	echo "$2 $3 $4" > "$D/$1" 2>/dev/null || return 1
+	echo "$2 $3 $4" > "$D/$1" 2>/dev/null || {
+		echo "biosdump: $1 method $2 was rejected - is the probe loaded with allow_write=1 and without led_only=1?" >&2
+		exit 1
+	}
 	# strip the header, keep the hex bytes, turn them into binary
 	sed 's/.*out=//' "$D/$1" | tr -d ' \n' | xxd -r -p > "$5"
 }
