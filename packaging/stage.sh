@@ -26,14 +26,8 @@ make tools
 make install DESTDIR="$dest" PREFIX=/usr
 
 # WMI probe in its restricted LED-only mode, which the GUI needs for the
-# lighting. Same configuration as 'make -C research/probe install-rw'.
-probe_ver=$(sed -n 's/^PACKAGE_VERSION="\(.*\)"/\1/p' research/probe/dkms.conf)
-install -d "$dest/usr/src/po7probe-$probe_ver"
-install -m644 research/probe/po7probe.c research/probe/Makefile research/probe/dkms.conf \
-	"$dest/usr/src/po7probe-$probe_ver/"
-install -d "$dest/etc/modprobe.d" "$dest/etc/modules-load.d"
-printf '%s\n' 'options po7probe sweep=0 allow_write=1 led_only=1' > "$dest/etc/modprobe.d/po7probe.conf"
-printf '%s\n' po7probe > "$dest/etc/modules-load.d/po7probe.conf"
+# lighting: DKMS sources and the configuration that loads it at boot.
+make -C research/probe install-rw DESTDIR="$dest"
 
 # GUI, launcher, desktop entry and systemd units.
 cmake -S gui -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
