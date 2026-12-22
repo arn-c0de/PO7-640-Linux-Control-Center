@@ -15,7 +15,14 @@ cd "$(dirname "$0")" || exit 1
 
 N=${1:-30}
 GAP_MS=${2:-200}
-GAP=$(awk "BEGIN { printf \"%.3f\", $GAP_MS / 1000 }")
+
+# Both end up in arithmetic, and GAP_MS used to be pasted into an awk program:
+# as root, "1; system(...)" there would have run a command.
+case $N in "" | *[!0-9]* | 0*) echo "ecwatch: samples must be a positive whole number" >&2; exit 1 ;; esac
+case $GAP_MS in "" | *[!0-9]*) echo "ecwatch: gap_ms must be a whole number" >&2; exit 1 ;; esac
+[ "$N" -le 10000 ] || { echo "ecwatch: at most 10000 samples" >&2; exit 1; }
+
+GAP=$(awk -v ms="$GAP_MS" 'BEGIN { printf "%.3f", ms / 1000 }')
 
 [ "$(id -u)" -eq 0 ] || { echo "ecwatch: needs root" >&2; exit 1; }
 [ -x ./ecdump ] || { echo "ecwatch: ecdump missing, run make first" >&2; exit 1; }

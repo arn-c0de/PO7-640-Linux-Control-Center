@@ -19,6 +19,12 @@ set -u
 
 D=/sys/kernel/debug/po7probe
 ZONE=${1:-01}
+
+# The mask goes straight into a WMI write and into a sed expression, as root.
+case $ZONE in
+	01|02|04|08|10|20) ;;
+	*) echo "ledmap: zone must be one of 01 02 04 08 10 20" >&2; exit 1 ;;
+esac
 BASE="${ZONE}00010107050500"
 
 [ "$(id -u)" -eq 0 ] || { echo "ledmap: needs root" >&2; exit 1; }
