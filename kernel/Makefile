@@ -23,7 +23,7 @@ else
 
 all:
 	@set -e; \
-	stage=$$(mktemp -d /tmp/po7-kernel.XXXXXXXX); \
+	stage=$$(mktemp -d "$${TMPDIR:-/tmp}/po7-kernel.XXXXXXXX"); \
 	trap 'rm -rf "$$stage"' EXIT; \
 	echo "  path contains a space, staging the build in $$stage"; \
 	cp "$(SRCDIR)/predator_orion.c" "$(SRCDIR)/Makefile" "$$stage/"; \
