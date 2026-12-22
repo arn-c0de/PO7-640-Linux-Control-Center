@@ -36,7 +36,8 @@ printf '%s\n' 'options po7probe sweep=0 allow_write=1 led_only=1' > "$dest/etc/m
 printf '%s\n' po7probe > "$dest/etc/modules-load.d/po7probe.conf"
 
 # GUI, launcher, desktop entry and systemd units.
-cmake -S gui -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+cmake -S gui -B "$build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+	-DBUILD_TESTING=OFF
 cmake --build "$build"
 DESTDIR="$dest" cmake --install "$build"
 

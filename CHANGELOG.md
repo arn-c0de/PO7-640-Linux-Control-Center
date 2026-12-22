@@ -34,6 +34,12 @@ All notable changes to this project are listed here.
 
 ### Security
 
+- The launcher no longer runs `pkexec env NAME=VALUE… po7cc`, which made
+  `/usr/bin/env` the program polkit authorised and set whatever it was given
+  for a root process. It passes `--session-env` arguments instead, and `po7cc`
+  accepts only a fixed list of display-related variables with plausible
+  values. A polkit action gives the prompt its own text and ties it to the
+  installed binary.
 - `po7ctl` writes `groups.conf` through a temporary file that is created
   exclusively and renamed into place, and checks every write. Group names are
   limited to `A-Z a-z 0-9 . _ -`; empty, overlong or truncated id lists are
@@ -56,6 +62,9 @@ All notable changes to this project are listed here.
 ### Added
 
 - `make check` runs a hardware-free test of `po7ctl`'s group handling.
+- `make check-gui` runs hardware-free tests of the GUI's logic: percent/PWM
+  rounding, the LED wire format, profile loading and clamping, the
+  captured/not-captured bookkeeping and the session hand-over.
 
 ## [0.1.0] – 2026-11-28
 
