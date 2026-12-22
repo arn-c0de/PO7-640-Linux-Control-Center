@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 arn-c0de <arn-c0de@protonmail.com> -->
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<!--
+  Gives the pkexec prompt its own text and ties the authorisation to this one
+  binary. Without the file pkexec falls back to its generic "run a program as
+  another user" action, which still works.
+-->
+<policyconfig>
+  <vendor>PO7-640 Linux Control Center</vendor>
+  <vendor_url>https://github.com/arn-c0de/PO7-640-Linux-Control-Center</vendor_url>
+
+  <action id="io.github.arn_c0de.po7cc.run">
+    <description>Run the PO7-640 Linux Control Center</description>
+    <message>Authentication is required to control the fans and lighting of this computer</message>
+    <icon_name>preferences-desktop-theme</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">@PO7CC_BIN@</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
+  </action>
+</policyconfig>

@@ -208,6 +208,9 @@ or the backup was written — probe or driver not loaded — are left alone on
 restore instead of being reset, and are added the first time they can be read.
 
 Writing needs root, so `po7cc-launcher` starts the program through `pkexec`.
+The launcher hands the graphical session over as `--session-env NAME=VALUE`
+arguments, and the program accepts only the display-related variables it
+knows, with values that look the part.
 Started as an ordinary user it still comes up, read-only, and says why. LED
 control additionally needs the probe module with its separate write gate:
 `sudo make -C research/probe load-rw`.

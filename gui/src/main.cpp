@@ -16,7 +16,10 @@
 #include <QCoreApplication>
 #include <QTextStream>
 
+#include <vector>
+
 #include "mainwindow.h"
+#include "sessionenv.h"
 #include "settings.h"
 
 static int restoreSavedSettings(bool force)
@@ -101,6 +104,23 @@ static int turnLightingOff()
 
 int main(int argc, char **argv)
 {
+	/*
+	 * Before anything from Qt looks at the environment: take the session
+	 * variables the launcher handed over and drop those arguments, so the
+	 * rest of the program sees an ordinary command line.
+	 */
+	QList<QByteArray> arguments;
+	for (int i = 0; i < argc; ++i)
+		arguments.append(QByteArray(argv[i]));
+	arguments = SessionEnv::consume(arguments);
+
+	std::vector<char *> args;
+	for (QByteArray &argument : arguments)
+		args.push_back(argument.data());
+	args.push_back(nullptr);
+	argc = int(arguments.size());
+	argv = args.data();
+
 	bool force = false;
 	for (int i = 1; i < argc; ++i)
 		if (!qstrcmp(argv[i], "--force"))
