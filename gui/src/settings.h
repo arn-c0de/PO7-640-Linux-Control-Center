@@ -83,9 +83,11 @@ public:
 	 * backup yet, and adds a half an earlier backup lacks. A half that is
 	 * already in the file is never touched, so the file keeps describing
 	 * the state before this program wrote anything. Returns true when the
-	 * file was written.
+	 * file was written. *complete is set when the file now holds both
+	 * halves, so the caller knows there is nothing left to add.
 	 */
-	static bool updateBackup(const QString &path, const Settings &found);
+	static bool updateBackup(const QString &path, const Settings &found,
+				 bool *complete = nullptr);
 
 	/* Zone names are user text; kept short enough to fit under a dot. */
 	static constexpr int MaxNameLength = 40;

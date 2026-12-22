@@ -85,17 +85,11 @@ MainWindow::MainWindow()
 	/*
 	 * Back up whatever was set before this program first touched anything,
 	 * so "Restore backup" always leads back to the original behaviour.
-	 * Written once and then left alone.
+	 * Each half is written once and then left alone. The profile gets the
+	 * same treatment: it never stores a half that was not read.
 	 */
 	const bool anyHardware = ledReady || m_fans.available();
-	if (anyHardware) {
-		const Settings found = Settings::fromHardware(m_led, m_fans);
-
-		Settings::updateBackup(Settings::backupPath(), found);
-
-		/* Same for the profile: never store a half that was not read. */
-		m_settings.adoptMissing(found);
-	}
+	adoptHardwareState();
 
 	m_applyAtStartup->setChecked(m_settings.applyAtStartup());
 
@@ -736,14 +730,26 @@ void MainWindow::rememberZone(int zone)
  * loaded after this program started; the half of the profile that was unknown
  * until now is read first, so saving one changed zone does not store the
  * untouched ones as "off".
+ *
+ * The backup needs that half at the same moment, while it is still the
+ * original state. Left to the next start, it would record what this session
+ * went on to write. The two are tracked separately: a profile from an earlier
+ * run can be complete while the backup still lacks a half.
  */
 void MainWindow::adoptHardwareState()
 {
-	if (m_settings.hasLighting() && m_settings.hasFans())
+	const bool profileComplete = m_settings.hasLighting() && m_settings.hasFans();
+
+	if (profileComplete && m_backupComplete)
 		return;
 
 	m_fans.refresh();
-	m_settings.adoptMissing(Settings::fromHardware(m_led, m_fans));
+	const Settings found = Settings::fromHardware(m_led, m_fans);
+
+	if (!m_backupComplete)
+		Settings::updateBackup(Settings::backupPath(), found,
+				       &m_backupComplete);
+	m_settings.adoptMissing(found);
 }
 
 void MainWindow::saveSettings()

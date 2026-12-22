@@ -2,6 +2,15 @@
 
 All notable changes to this project are listed here.
 
+## [Unreleased]
+
+### Fixed
+
+- The backup records lighting or fans that only became readable while `po7cc`
+  was running — probe or driver loaded after the program started — before the
+  first write of that session. It used to wait for the next start and then
+  stored what the session had changed as the original state.
+
 ## [0.2.0] – 2026-12-22
 
 ### Security
