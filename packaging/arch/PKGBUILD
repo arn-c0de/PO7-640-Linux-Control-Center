@@ -5,7 +5,7 @@
 # kernel update.
 
 pkgname=po7-640-control-center
-pkgver=0.2.0
+pkgver=0.2.1
 pkgrel=1
 pkgdesc='Fan, temperature and RGB/LED control for the Acer Predator Orion PO7-640 (DKMS)'
 arch=('x86_64')
