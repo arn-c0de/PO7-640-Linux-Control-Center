@@ -2,7 +2,7 @@
 
 All notable changes to this project are listed here.
 
-## [Unreleased]
+## [0.2.0] – 2026-12-22
 
 ### Security
 
@@ -130,4 +130,5 @@ Initial release. Tested on one machine: Predator PO7-640, BIOS R01-B0.
 - Guide for signing the modules with Secure Boot enabled.
 - CI that builds both modules, the tools and the GUI on every push.
 
+[0.2.0]: https://github.com/arn-c0de/PO7-640-Linux-Control-Center/releases/tag/v0.2.0
 [0.1.0]: https://github.com/arn-c0de/PO7-640-Linux-Control-Center/releases/tag/v0.1.0
