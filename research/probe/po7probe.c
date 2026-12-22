@@ -33,7 +33,10 @@
  *   8  GetGamingRgbSetting    (in u32 -> out u64)
  */
 
+#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+
 #include <linux/acpi.h>
+#include <linux/cleanup.h>
 #include <linux/debugfs.h>
 /* hex2bin() lived in linux/kernel.h until it was split out into its own
  * header; include that where it exists so the module builds on both. */
@@ -67,7 +70,7 @@
 #define PO7_TEXT_LEN		(3 * PO7_MAX_OUT + 64)
 
 /*
- * Three interfaces on the same board. The gaming GUID is mapped; APGe and
+ * The interfaces of the board. The gaming GUID is mapped; APGe and
  * WMBE were added because the LED animation demonstrably does not run
  * through the zone methods.
  */
@@ -130,37 +133,57 @@ static char *po7_last[PO7_NUM_IFACES];
 static struct dentry *po7_file[PO7_NUM_IFACES];
 
 /*
- * The read methods of the gaming interface, and the only ones reachable
- * without allow_write=1.
+ * The mapped methods of the gaming interface, with the input length each one
+ * takes. One table answers three questions: which methods are reachable
+ * without allow_write=1, which calls led_only lets through, and what the
+ * sweep walks.
  *
  * This is a whitelist on purpose. Listing the known writers instead would
  * let every unmapped method ID through, and whether an ID this driver has
- * never seen writes to the firmware is exactly what is not known.
+ * never seen writes to the firmware is exactly what is not known. Method 2
+ * (SetGamingSysConfig) is left out for that reason: it writes, and nothing
+ * about the lighting needs it.
  */
+struct po7_method {
+	u32 id;
+	const char *name;
+	unsigned int in_len;
+	bool read;		/* a get method, safe without allow_write=1 */
+	u32 sweep_upto;		/* highest index the sweep tries */
+};
+
+static const struct po7_method po7_gaming_methods[] = {
+	{ 1, "GetGamingSysInfo",       4,  true,  0x0f },
+	{ 3, "GetGamingSysConfig",     4,  true,  0x3f },
+	{ 4, "GetLightingPatternArea", 4,  true,  0x40 },
+	{ 5, "SetGamingLedBehavior",   10, false, 0 },
+	{ 6, "GetGamingLedBehavior",   8,  true,  0x40 },
+	{ 7, "SetGamingRgbSetting",    8,  false, 0 },
+	{ 8, "GetGamingRgbSetting",    4,  true,  0x40 },
+};
+
+static const struct po7_method *po7_find_method(u32 id)
+{
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(po7_gaming_methods); i++)
+		if (po7_gaming_methods[i].id == id)
+			return &po7_gaming_methods[i];
+	return NULL;
+}
+
 static bool po7_is_read_method(u32 id)
 {
-	return id == 1 || id == 3 || id == 4 || id == 6 || id == 8;
+	const struct po7_method *method = po7_find_method(id);
+
+	return method && method->read;
 }
 
 static bool po7_is_led_call(enum po7_iface iface, u32 id, unsigned int len)
 {
-	if (iface != PO7_GAMING)
-		return false;
+	const struct po7_method *method = po7_find_method(id);
 
-	switch (id) {
-	case 1:
-	case 3:
-	case 4:
-	case 8:
-		return len == 4;
-	case 5:
-		return len == 10;
-	case 6:
-	case 7:
-		return len == 8;
-	default:
-		return false;
-	}
+	return iface == PO7_GAMING && method && len == method->in_len;
 }
 
 /*
@@ -255,11 +278,11 @@ static bool po7_probe_index(struct po7_scratch *scratch, u32 method_id,
 	scoped_guard(mutex, &po7_lock)
 		ret = po7_call(PO7_GAMING, method_id, &arg, in_len, out, &out_len);
 	if (ret == -EOPNOTSUPP) {
-		pr_info("po7probe:   in=0x%llx -> method not implemented\n", arg);
+		pr_info("  in=0x%llx -> method not implemented\n", arg);
 		return false;
 	}
 	if (ret) {
-		pr_info("po7probe:   in=0x%llx -> error %d\n", arg, ret);
+		pr_info("  in=0x%llx -> error %d\n", arg, ret);
 		return false;
 	}
 
@@ -270,51 +293,52 @@ static bool po7_probe_index(struct po7_scratch *scratch, u32 method_id,
 	}
 
 	po7_fmt(scratch->hex, sizeof(scratch->hex), out, out_len);
-	pr_info("po7probe:   in=0x%llx -> len=%zu [%s]\n",
+	pr_info("  in=0x%llx -> len=%zu [%s]\n",
 		arg, out_len, scratch->hex);
 	return true;
 }
 
-static void po7_sweep_method(struct po7_scratch *scratch, u32 method_id,
-			     const char *name, size_t in_len, u32 upto)
+static void po7_sweep_method(struct po7_scratch *scratch,
+			     const struct po7_method *method)
 {
 	unsigned int found = 0;
 	u32 i;
 
-	pr_info("po7probe: ==== method %u (%s) ====\n", method_id, name);
+	pr_info("==== method %u (%s) ====\n", method->id, method->name);
 
-	for (i = 0; i <= upto; i++)
-		if (po7_probe_index(scratch, method_id, i, in_len))
+	for (i = 0; i <= method->sweep_upto; i++)
+		if (po7_probe_index(scratch, method->id, i, method->in_len))
 			found++;
 
 	/* The index might also live in the second or third byte. */
 	for (i = 1; i < 16; i++) {
-		if (po7_probe_index(scratch, method_id, (u64)i << 8, in_len))
+		if (po7_probe_index(scratch, method->id, (u64)i << 8,
+				    method->in_len))
 			found++;
-		if (po7_probe_index(scratch, method_id, (u64)i << 16, in_len))
+		if (po7_probe_index(scratch, method->id, (u64)i << 16,
+				    method->in_len))
 			found++;
 	}
 
-	pr_info("po7probe:   -> %u valid answers\n", found);
+	pr_info("  -> %u valid answers\n", found);
 }
 
 static void po7_run_sweep(void)
 {
 	struct po7_scratch *scratch;
+	int i;
 
 	scratch = kvzalloc(sizeof(*scratch), GFP_KERNEL);
 	if (!scratch) {
-		pr_warn("po7probe: no memory for the sweep buffer, skipping\n");
+		pr_warn("no memory for the sweep buffer, skipping\n");
 		return;
 	}
 
-	pr_info("po7probe: starting read sweep\n");
-	po7_sweep_method(scratch, 1, "GetGamingSysInfo",       4, 0x0f);
-	po7_sweep_method(scratch, 3, "GetGamingSysConfig",     4, 0x3f);
-	po7_sweep_method(scratch, 4, "GetLightingPatternArea", 4, 0x40);
-	po7_sweep_method(scratch, 6, "GetGamingLedBehavior",   8, 0x40);
-	po7_sweep_method(scratch, 8, "GetGamingRgbSetting",    4, 0x40);
-	pr_info("po7probe: sweep finished\n");
+	pr_info("starting read sweep\n");
+	for (i = 0; i < ARRAY_SIZE(po7_gaming_methods); i++)
+		if (po7_gaming_methods[i].read)
+			po7_sweep_method(scratch, &po7_gaming_methods[i]);
+	pr_info("sweep finished\n");
 
 	kvfree(scratch);
 }
@@ -327,14 +351,13 @@ static ssize_t po7_call_write(struct file *file, const char __user *ubuf,
 			      size_t count, loff_t *ppos)
 {
 	u8 in[PO7_MAX_IN] = { };
-	u8 *out;
 	size_t out_len = PO7_MAX_OUT;
 	char kbuf[256];
 	unsigned int method_id, in_len;
 	enum po7_iface iface;
 	char *p, *tok = NULL;
 	size_t parsed = 0;
-	int ret;
+	int ret, n;
 
 	if (count >= sizeof(kbuf))
 		return -EINVAL;
@@ -391,12 +414,13 @@ static ssize_t po7_call_write(struct file *file, const char __user *ubuf,
 	 */
 	if (!allow_write &&
 	    !(iface == PO7_GAMING && po7_is_read_method(method_id))) {
-		pr_warn("po7probe: %s method %u blocked, load with allow_write=1\n",
+		pr_warn("%s method %u blocked, load with allow_write=1\n",
 			po7_iface_name[iface], method_id);
 		return -EPERM;
 	}
 
-	out = kzalloc(PO7_MAX_OUT, GFP_KERNEL);
+	/* Declared before the guard, so it is freed after the lock is dropped. */
+	u8 *out __free(kfree) = kzalloc(PO7_MAX_OUT, GFP_KERNEL);
 	if (!out)
 		return -ENOMEM;
 
@@ -407,24 +431,18 @@ static ssize_t po7_call_write(struct file *file, const char __user *ubuf,
 		scnprintf(po7_last[iface], PO7_TEXT_LEN,
 			  "%s method=%u error=%d\n",
 			  po7_iface_name[iface], method_id, ret);
-		kfree(out);
 		return ret;
 	}
 
-	{
-		int n = scnprintf(po7_last[iface], PO7_TEXT_LEN,
-				  "%s method=%u len=%zu out=",
-				  po7_iface_name[iface], method_id, out_len);
-
-		po7_fmt(po7_last[iface] + n, PO7_TEXT_LEN - n, out, out_len);
-		strlcat(po7_last[iface], "\n", PO7_TEXT_LEN);
-	}
+	n = scnprintf(po7_last[iface], PO7_TEXT_LEN, "%s method=%u len=%zu out=",
+		      po7_iface_name[iface], method_id, out_len);
+	po7_fmt(po7_last[iface] + n, PO7_TEXT_LEN - n, out, out_len);
+	strlcat(po7_last[iface], "\n", PO7_TEXT_LEN);
 
 	/* Only a short prefix goes to the kernel log; the full blob is in the file. */
-	pr_info("po7probe: %s method=%u len=%zu\n",
+	pr_info("%s method=%u len=%zu\n",
 		po7_iface_name[iface], method_id, out_len);
 
-	kfree(out);
 	return count;
 }
 
@@ -496,47 +514,20 @@ static void po7_bind(enum po7_iface iface, struct wmi_device *wdev)
 		return;
 	}
 
-	pr_info("po7probe: %s bound -> /sys/kernel/debug/po7probe/%s\n",
+	pr_info("%s bound -> /sys/kernel/debug/po7probe/%s\n",
 		po7_iface_name[iface], name);
 }
 
-static int po7_probe_gaming(struct wmi_device *wdev, const void *context)
+/* Which interface a device is comes with its GUID, as the id's context. */
+static int po7_probe(struct wmi_device *wdev, const void *context)
 {
-	po7_bind(PO7_GAMING, wdev);
+	enum po7_iface iface = (enum po7_iface)(uintptr_t)context;
 
-	if (sweep)
+	po7_bind(iface, wdev);
+
+	if (iface == PO7_GAMING && sweep)
 		po7_run_sweep();
 
-	return 0;
-}
-
-static int po7_probe_apge(struct wmi_device *wdev, const void *context)
-{
-	po7_bind(PO7_APGE, wdev);
-	return 0;
-}
-
-static int po7_probe_wmbe(struct wmi_device *wdev, const void *context)
-{
-	po7_bind(PO7_WMBE, wdev);
-	return 0;
-}
-
-static int po7_probe_biosset(struct wmi_device *wdev, const void *context)
-{
-	po7_bind(PO7_BIOSSET, wdev);
-	return 0;
-}
-
-static int po7_probe_utility(struct wmi_device *wdev, const void *context)
-{
-	po7_bind(PO7_UTILITY, wdev);
-	return 0;
-}
-
-static int po7_probe_bioscfg(struct wmi_device *wdev, const void *context)
-{
-	po7_bind(PO7_BIOSCFG, wdev);
 	return 0;
 }
 
@@ -550,32 +541,25 @@ static void po7_unbind(struct wmi_device *wdev)
 			po7_wdev[i] = NULL;
 }
 
-#define PO7_DRIVER(sym, guid, probefn)					\
-static const struct wmi_device_id sym##_ids[] = {			\
-	{ .guid_string = guid },					\
-	{ }								\
-};									\
-MODULE_DEVICE_TABLE(wmi, sym##_ids);					\
-static struct wmi_driver sym = {					\
-	.driver = { .name = #sym },					\
-	.id_table = sym##_ids,						\
-	.probe = probefn,						\
-	.remove = po7_unbind,						\
-}
+static const struct wmi_device_id po7_wmi_ids[] = {
+	{ ACER_GAMING_GUID,  (void *)PO7_GAMING },
+	{ ACER_APGE_GUID,    (void *)PO7_APGE },
+	{ ACER_WMBE_GUID,    (void *)PO7_WMBE },
+	{ ACER_BIOSSET_GUID, (void *)PO7_BIOSSET },
+	{ ACER_UTILITY_GUID, (void *)PO7_UTILITY },
+	{ ACER_BIOSCFG_GUID, (void *)PO7_BIOSCFG },
+	{ }
+};
+MODULE_DEVICE_TABLE(wmi, po7_wmi_ids);
 
-PO7_DRIVER(po7probe_gaming, ACER_GAMING_GUID, po7_probe_gaming);
-PO7_DRIVER(po7probe_apge,   ACER_APGE_GUID,   po7_probe_apge);
-PO7_DRIVER(po7probe_wmbe,   ACER_WMBE_GUID,   po7_probe_wmbe);
-PO7_DRIVER(po7probe_biosset, ACER_BIOSSET_GUID, po7_probe_biosset);
-PO7_DRIVER(po7probe_utility, ACER_UTILITY_GUID, po7_probe_utility);
-PO7_DRIVER(po7probe_bioscfg, ACER_BIOSCFG_GUID, po7_probe_bioscfg);
-
-static struct wmi_driver * const po7_drivers[] = {
-	&po7probe_gaming, &po7probe_apge, &po7probe_wmbe,
-	&po7probe_biosset, &po7probe_utility, &po7probe_bioscfg,
+static struct wmi_driver po7_wmi_driver = {
+	.driver = { .name = KBUILD_MODNAME },
+	.id_table = po7_wmi_ids,
+	.probe = po7_probe,
+	.remove = po7_unbind,
 };
 
-/* Call with all drivers unregistered, so nothing can bind any more. */
+/* Call with the driver unregistered, so nothing can bind any more. */
 static void po7_cleanup(void)
 {
 	int i;
@@ -592,48 +576,37 @@ static void po7_cleanup(void)
 
 static int __init po7probe_init(void)
 {
-	int i, ret;
+	int ret;
 
 	if (!dmi_check_system(po7_dmi_table)) {
 		if (!ignore_dmi) {
-			pr_info("po7probe: not a Predator PO7-640 (%s %s); refusing to load. "
+			pr_info("not a Predator PO7-640 (%s %s); refusing to load. "
 				"Load with ignore_dmi=1 to override.\n",
 				dmi_get_system_info(DMI_SYS_VENDOR) ?: "?",
 				dmi_get_system_info(DMI_PRODUCT_NAME) ?: "?");
 			return -ENODEV;
 		}
-		pr_warn("po7probe: board is not a PO7-640 and ignore_dmi=1 was given; "
+		pr_warn("board is not a PO7-640 and ignore_dmi=1 was given; "
 			"these method IDs mean different things elsewhere\n");
 	}
 
-	for (i = 0; i < ARRAY_SIZE(po7_drivers); i++) {
-		ret = wmi_driver_register(po7_drivers[i]);
-		if (ret) {
-			while (--i >= 0)
-				wmi_driver_unregister(po7_drivers[i]);
-			/*
-			 * Drivers registered before the failure may have bound
-			 * already. Their debugfs files must not outlive the
-			 * module text.
-			 */
-			po7_cleanup();
-			return ret;
-		}
-	}
+	/*
+	 * A failed registration can still have bound devices on the way, and
+	 * their debugfs files must not outlive the module text.
+	 */
+	ret = wmi_driver_register(&po7_wmi_driver);
+	if (ret)
+		po7_cleanup();
 
-	return 0;
+	return ret;
 }
 
 static void __exit po7probe_exit(void)
 {
-	int i;
-
-	for (i = 0; i < ARRAY_SIZE(po7_drivers); i++)
-		wmi_driver_unregister(po7_drivers[i]);
-
+	wmi_driver_unregister(&po7_wmi_driver);
 	po7_cleanup();
 
-	pr_info("po7probe: unloaded\n");
+	pr_info("unloaded\n");
 }
 
 module_init(po7probe_init);
