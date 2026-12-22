@@ -110,6 +110,9 @@ uninstall:
 		dkms remove $(DKMS_NAME)/$$v --all; \
 		rm -rf /usr/src/$(DKMS_NAME)-$$v; \
 	  done
+	@# Enabled units would otherwise stay behind as dangling symlinks.
+	@[ -n "$(DESTDIR)" ] || ! command -v systemctl >/dev/null || \
+	  systemctl disable po7cc-restore.service po7cc-led-off.service 2>/dev/null || true
 	rm -rf $(DESTDIR)$(DKMS_SRC)
 	rm -f $(DESTDIR)$(MODDIR)/predator_orion.ko
 	rm -f $(DESTDIR)$(PREFIX)/bin/po7ctl
