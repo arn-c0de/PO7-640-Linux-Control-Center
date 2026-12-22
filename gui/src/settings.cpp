@@ -8,12 +8,44 @@
 
 static const char *kConfigDir = "/etc/po7ctl";
 
+/*
+ * Names in the profile file, used by load() and save() alike. "General" with
+ * a capital: QSettings writes that group as [%General] whatever its case, and
+ * hands it back as "General". With lower-case keys the next process found
+ * none of them.
+ */
+namespace Key {
+constexpr QLatin1String applyAtStartup("General/applyAtStartup");
+constexpr QLatin1String allowLowSpeed("General/allowLowSpeed");
+constexpr QLatin1String hasLighting("General/hasLighting");
+constexpr QLatin1String hasFans("General/hasFans");
+
+constexpr QLatin1String name("name");
+constexpr QLatin1String on("on");
+constexpr QLatin1String effect("effect");
+constexpr QLatin1String speed("speed");
+constexpr QLatin1String duration("duration");
+constexpr QLatin1String type("type");
+constexpr QLatin1String colour("colour");
+
+constexpr QLatin1String automatic("automatic");
+constexpr QLatin1String percent("percent");
+
+static QString zoneGroup(int zone)
+{
+	return QStringLiteral("zone%1").arg(zone);
+}
+
+static QString fanGroup(int channel)
+{
+	return QStringLiteral("fan%1").arg(channel);
+}
+}
+
 Settings::Settings()
-	: m_zones(LedController::ZoneCount)
-	, m_fans(FanController::ChannelCount + 1)
 {
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone)
-		m_zones[zone].name = QStringLiteral("Zone %1").arg(zone);
+		this->zone(zone).name = QStringLiteral("Zone %1").arg(zone);
 }
 
 QString Settings::configPath()
@@ -26,29 +58,15 @@ QString Settings::backupPath()
 	return QString::fromLatin1(kConfigDir) + QStringLiteral("/backup.conf");
 }
 
-bool Settings::exists(const QString &path)
-{
-	return QFileInfo::exists(path);
-}
-
 Settings Settings::acerDefaults()
 {
 	Settings settings;
 
-	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
-		ZoneSetting &z = settings.m_zones[zone];
-		z.on = true;
-		z.color = QColor(0x00, 0xae, 0xc7);
+	for (int zone = 0; zone < LedController::ZoneCount; ++zone)
+		settings.zone(zone).setBehavior(LedController::acerDefault(zone));
 
-		/* Only area 0 ships with an animation: effect 1, speed 5, duration 5. */
-		z.effect   = (zone == 0) ? 1 : 0;
-		z.speed    = (zone == 0) ? 5 : 0;
-		z.duration = (zone == 0) ? 5 : 0;
-		z.type     = 0;
-	}
-
-	for (int channel = 1; channel <= FanController::ChannelCount; ++channel)
-		settings.m_fans[channel].automatic = true;
+	for (FanSetting &fan : settings.m_fans)
+		fan.automatic = true;
 
 	settings.m_hasLighting = true;
 	settings.m_hasFans = true;
@@ -65,19 +83,12 @@ Settings Settings::fromHardware(LedController &led, FanController &fans)
 
 		for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 			const ZoneState state = led.readState(zone);
-			ZoneSetting &z = settings.m_zones[zone];
 
 			if (!state.valid) {
 				settings.m_hasLighting = false;
 				break;
 			}
-
-			z.on       = state.on;
-			z.effect   = state.effect;
-			z.speed    = state.speed;
-			z.duration = state.duration;
-			z.type     = state.type;
-			z.color    = state.color;
+			settings.zone(zone).setBehavior(state);
 		}
 	}
 
@@ -85,12 +96,10 @@ Settings Settings::fromHardware(LedController &led, FanController &fans)
 		settings.m_hasFans = true;
 
 		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-			FanSetting &f = settings.m_fans[channel];
-			const int percent = fans.percent(channel);
+			FanSetting &f = settings.fan(channel);
 
 			f.automatic = fans.isAuto(channel);
-			if (percent >= 0)
-				f.percent = percent;
+			f.percent = fans.percent(channel).value_or(f.percent);
 		}
 	}
 
@@ -108,23 +117,15 @@ bool Settings::load(const QString &path)
 	if (ini.status() != QSettings::NoError)
 		return false;
 
-	/*
-	 * "General" with a capital: QSettings writes that group as [%General]
-	 * whatever its case, and hands it back as "General". With lower-case
-	 * keys the next process found none of them.
-	 */
-	m_applyAtStartup = ini.value(QStringLiteral("General/applyAtStartup"),
-				     false).toBool();
+	m_applyAtStartup = ini.value(Key::applyAtStartup, false).toBool();
 
 	/*
 	 * Files written before these keys existed describe both halves as far
 	 * as anyone can tell, so a missing key means "captured".
 	 */
-	m_hasLighting = ini.value(QStringLiteral("General/hasLighting"),
-				  true).toBool();
-	m_hasFans = ini.value(QStringLiteral("General/hasFans"), true).toBool();
-	m_allowLowSpeed = ini.value(QStringLiteral("General/allowLowSpeed"),
-				    false).toBool();
+	m_hasLighting = ini.value(Key::hasLighting, true).toBool();
+	m_hasFans = ini.value(Key::hasFans, true).toBool();
+	m_allowLowSpeed = ini.value(Key::allowLowSpeed, false).toBool();
 
 	/*
 	 * The file is read with root privileges and its values go straight to
@@ -133,26 +134,24 @@ bool Settings::load(const QString &path)
 	 * effect would shift the WMI payload and send a different command.
 	 */
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
-		ini.beginGroup(QStringLiteral("zone%1").arg(zone));
-		ZoneSetting &z = m_zones[zone];
+		ini.beginGroup(Key::zoneGroup(zone));
+		ZoneSetting &z = this->zone(zone);
+		const auto bounded = [&ini](QLatin1String key, int fallback, int max) {
+			return qBound(0, ini.value(key, fallback).toInt(), max);
+		};
 
-		const QString name = ini.value(QStringLiteral("name"), z.name)
+		const QString name = ini.value(Key::name, z.name)
 					     .toString().simplified();
 		if (!name.isEmpty())
 			z.name = name.left(MaxNameLength);
 
-		z.on       = ini.value(QStringLiteral("on"), z.on).toBool();
-		z.effect   = qBound(0, ini.value(QStringLiteral("effect"),
-						 z.effect).toInt(),
-				    LedController::MaxEffect);
-		z.speed    = qBound(0, ini.value(QStringLiteral("speed"),
-						 z.speed).toInt(), 255);
-		z.duration = qBound(0, ini.value(QStringLiteral("duration"),
-						 z.duration).toInt(), 255);
-		z.type     = qBound(0, ini.value(QStringLiteral("type"),
-						 z.type).toInt(), 255);
+		z.on       = ini.value(Key::on, z.on).toBool();
+		z.effect   = bounded(Key::effect, z.effect, LedController::MaxEffect);
+		z.speed    = bounded(Key::speed, z.speed, 255);
+		z.duration = bounded(Key::duration, z.duration, 255);
+		z.type     = bounded(Key::type, z.type, 255);
 
-		const QString colour = ini.value(QStringLiteral("colour")).toString();
+		const QString colour = ini.value(Key::colour).toString();
 		if (QColor::isValidColorName(colour))
 			z.color = QColor(colour);
 
@@ -160,10 +159,10 @@ bool Settings::load(const QString &path)
 	}
 
 	for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-		ini.beginGroup(QStringLiteral("fan%1").arg(channel));
-		FanSetting &f = m_fans[channel];
+		ini.beginGroup(Key::fanGroup(channel));
+		FanSetting &f = fan(channel);
 
-		f.automatic = ini.value(QStringLiteral("automatic"), f.automatic).toBool();
+		f.automatic = ini.value(Key::automatic, f.automatic).toBool();
 
 		/*
 		 * An unreadable number ("40%", "abc") converts to 0, which would
@@ -171,8 +170,7 @@ bool Settings::load(const QString &path)
 		 * unknown, so the firmware keeps the channel.
 		 */
 		bool ok = false;
-		const int percent = ini.value(QStringLiteral("percent"),
-					      f.percent).toInt(&ok);
+		const int percent = ini.value(Key::percent, f.percent).toInt(&ok);
 		if (ok)
 			f.percent = qBound(minPercent(), percent, 100);
 		else
@@ -203,31 +201,31 @@ bool Settings::save(const QString &path, QString *error) const
 	 * a complete picture of this object, so write it as one.
 	 */
 	ini.clear();
-	ini.setValue(QStringLiteral("General/applyAtStartup"), m_applyAtStartup);
-	ini.setValue(QStringLiteral("General/allowLowSpeed"), m_allowLowSpeed);
-	ini.setValue(QStringLiteral("General/hasLighting"), m_hasLighting);
-	ini.setValue(QStringLiteral("General/hasFans"), m_hasFans);
+	ini.setValue(Key::applyAtStartup, m_applyAtStartup);
+	ini.setValue(Key::allowLowSpeed, m_allowLowSpeed);
+	ini.setValue(Key::hasLighting, m_hasLighting);
+	ini.setValue(Key::hasFans, m_hasFans);
 
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
-		ini.beginGroup(QStringLiteral("zone%1").arg(zone));
-		const ZoneSetting &z = m_zones[zone];
+		ini.beginGroup(Key::zoneGroup(zone));
+		const ZoneSetting &z = this->zone(zone);
 
-		ini.setValue(QStringLiteral("name"), z.name);
-		ini.setValue(QStringLiteral("on"), z.on);
-		ini.setValue(QStringLiteral("effect"), z.effect);
-		ini.setValue(QStringLiteral("speed"), z.speed);
-		ini.setValue(QStringLiteral("duration"), z.duration);
-		ini.setValue(QStringLiteral("type"), z.type);
-		ini.setValue(QStringLiteral("colour"), z.color.name());
+		ini.setValue(Key::name, z.name);
+		ini.setValue(Key::on, z.on);
+		ini.setValue(Key::effect, z.effect);
+		ini.setValue(Key::speed, z.speed);
+		ini.setValue(Key::duration, z.duration);
+		ini.setValue(Key::type, z.type);
+		ini.setValue(Key::colour, z.color.name());
 		ini.endGroup();
 	}
 
 	for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-		ini.beginGroup(QStringLiteral("fan%1").arg(channel));
-		const FanSetting &f = m_fans[channel];
+		ini.beginGroup(Key::fanGroup(channel));
+		const FanSetting &f = fan(channel);
 
-		ini.setValue(QStringLiteral("automatic"), f.automatic);
-		ini.setValue(QStringLiteral("percent"), f.percent);
+		ini.setValue(Key::automatic, f.automatic);
+		ini.setValue(Key::percent, f.percent);
 		ini.endGroup();
 	}
 
@@ -247,7 +245,7 @@ bool Settings::applyTo(LedController &led, FanController &fans, QString *error) 
 
 	if (m_hasLighting && led.available()) {
 		for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
-			const ZoneSetting &z = m_zones[zone];
+			const ZoneSetting &z = this->zone(zone);
 
 			/*
 			 * Behaviour first: the colour of a zone running an
@@ -255,9 +253,7 @@ bool Settings::applyTo(LedController &led, FanController &fans, QString *error) 
 			 * setting it afterwards is what makes a static zone show
 			 * the stored colour.
 			 */
-			if (!led.setBehavior(zone, z.on, z.effect, z.speed,
-					     z.duration, z.type) ||
-			    !led.setColor(zone, z.color)) {
+			if (!led.setBehavior(zone, z) || !led.setColor(zone, z.color)) {
 				if (error && ok)
 					*error = led.lastError();
 				ok = false;
@@ -267,7 +263,7 @@ bool Settings::applyTo(LedController &led, FanController &fans, QString *error) 
 
 	if (m_hasFans && fans.available()) {
 		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-			const FanSetting &f = m_fans[channel];
+			const FanSetting &f = fan(channel);
 			/*
 			 * Checked here as well, not only in load(): a snapshot
 			 * from fromHardware() or a profile built in code never
@@ -292,21 +288,46 @@ bool Settings::adoptMissing(const Settings &other)
 	bool changed = false;
 
 	if (!m_hasLighting && other.m_hasLighting) {
-		for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
-			const QString name = m_zones[zone].name;
-			m_zones[zone] = other.m_zones[zone];
-			m_zones[zone].name = name;
-		}
+		copyLighting(other);
 		m_hasLighting = true;
 		changed = true;
 	}
 
 	if (!m_hasFans && other.m_hasFans) {
-		for (int channel = 1; channel <= FanController::ChannelCount; ++channel)
-			m_fans[channel] = other.m_fans[channel];
+		copyFans(other);
 		m_hasFans = true;
 		changed = true;
 	}
 
 	return changed;
+}
+
+void Settings::takeOver(const Settings &other)
+{
+	if (other.m_hasLighting)
+		copyLighting(other);
+	if (other.m_hasFans)
+		copyFans(other);
+}
+
+void Settings::copyLighting(const Settings &other)
+{
+	for (int zone = 0; zone < LedController::ZoneCount; ++zone)
+		this->zone(zone).setBehavior(other.zone(zone));
+}
+
+bool Settings::updateBackup(const QString &path, const Settings &found)
+{
+	Settings backup;
+
+	/*
+	 * A backup taken while the probe or the driver was missing only covers
+	 * the other half. The missing half is added the first time it can be
+	 * read - nothing has written to it before that, so it is still the
+	 * original state.
+	 */
+	if (!backup.load(path))
+		return (found.hasLighting() || found.hasFans()) && found.save(path);
+
+	return backup.adoptMissing(found) && backup.save(path);
 }

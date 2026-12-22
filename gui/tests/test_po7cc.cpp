@@ -23,6 +23,13 @@ private:
 		return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 	}
 
+	static bool writeFile(const QString &path, const QByteArray &text)
+	{
+		QFile file(path);
+		return file.open(QIODevice::WriteOnly) &&
+		       file.write(text) == text.size();
+	}
+
 private slots:
 	void percentSurvivesRoundTrip()
 	{
@@ -56,6 +63,14 @@ private slots:
 		QCOMPARE(contents(call), QByteArray("5 10 01000107070605000000\n"));
 		QVERIFY(led.setBehavior(1, true, 19, 5, 5, 0));
 		QCOMPARE(contents(call), QByteArray("5 10 02000113070505010000\n"));
+		QVERIFY(led.setBehavior(0, true, 15, 6, 7, 8));
+		QCOMPARE(contents(call), QByteArray("5 10 0100010f070000080000\n"));
+		QVERIFY(led.setBehavior(0, true, 4, 5, 5, 0));
+		QCOMPARE(contents(call), QByteArray("5 10 01000104070000000000\n"));
+
+		/* A full byte must stay two digits. */
+		QVERIFY(led.setBehavior(5, true, 1, 255, 300, 255));
+		QCOMPARE(contents(call), QByteArray("5 10 2000010107ffffff0000\n"));
 
 		QVERIFY(led.setColor(2, QColor(0x12, 0x34, 0xab)));
 		QCOMPARE(contents(call), QByteArray("7 8 04001234ab000000\n"));
@@ -64,6 +79,56 @@ private slots:
 		QVERIFY(!led.setBehavior(0, true, 24, 0, 0, 0));
 		QVERIFY(!led.setBehavior(6, true, 0, 0, 0, 0));
 		QVERIFY(!led.setColor(-1, Qt::white));
+	}
+
+	/* What the sliders offer has to match what normalizeEffect() keeps. */
+	void effectFieldsAgreeWithNormalisation()
+	{
+		for (int effect = 0; effect <= 20; ++effect) {
+			ZoneBehavior asked;
+			asked.on = true;
+			asked.effect = effect;
+			asked.speed = 9;
+			asked.duration = 8;
+			asked.type = 7;
+			asked.color = QColor(Qt::red);
+			const ZoneBehavior wire = LedController::normalized(asked);
+
+			const bool usesSpeed = LedController::effectUsesSpeed(effect);
+			QCOMPARE(LedController::effectUsesDuration(effect), usesSpeed);
+			QCOMPARE(wire.speed, usesSpeed ? 9 : 0);
+			QCOMPARE(wire.duration, usesSpeed ? 8 : 0);
+
+			if (LedController::effectUsesType(effect))
+				QCOMPARE(wire.type, 7);
+			else
+				QCOMPARE(wire.type, effect == 19 || effect == 20 ? 1 : 0);
+
+			/* Nothing else is touched. */
+			QVERIFY(wire.on);
+			QCOMPARE(wire.effect, effect);
+			QCOMPARE(wire.color, QColor(Qt::red));
+		}
+	}
+
+	void acerDefaultProfile()
+	{
+		const ZoneBehavior first = LedController::acerDefault(0);
+		QVERIFY(first.on);
+		QCOMPARE(first.effect, 1);
+		QCOMPARE(first.speed, 5);
+		QCOMPARE(first.duration, 5);
+		QCOMPARE(first.type, 0);
+		QCOMPARE(first.color, kAcerColor);
+
+		for (int zone = 1; zone < LedController::ZoneCount; ++zone) {
+			const ZoneBehavior rest = LedController::acerDefault(zone);
+			QVERIFY(rest.on);
+			QCOMPARE(rest.effect, 0);
+			QCOMPARE(rest.speed, 0);
+			QCOMPARE(rest.duration, 0);
+			QVERIFY(LedController::effectSupported(zone, rest.effect));
+		}
 	}
 
 	void effectTable()
@@ -152,10 +217,8 @@ private slots:
 	{
 		QTemporaryDir dir;
 		const QString path = dir.filePath(QStringLiteral("old.conf"));
-		QFile file(path);
-		QVERIFY(file.open(QIODevice::WriteOnly));
-		file.write("[general]\napplyAtStartup=true\n\n[fan1]\nautomatic=false\npercent=70\n");
-		file.close();
+		QVERIFY(writeFile(path, "[general]\napplyAtStartup=true\n\n"
+					"[fan1]\nautomatic=false\npercent=70\n"));
 
 		Settings in;
 		QVERIFY(in.load(path));
@@ -168,13 +231,11 @@ private slots:
 	{
 		QTemporaryDir dir;
 		const QString path = dir.filePath(QStringLiteral("hostile.conf"));
-		QFile file(path);
-		QVERIFY(file.open(QIODevice::WriteOnly));
-		file.write("[zone0]\neffect=4096\nspeed=-7\nduration=999\ntype=abc\n"
-			   "colour=not-a-colour\nname=" + QByteArray(500, 'x') + "\n"
-			   "[fan1]\nautomatic=false\npercent=0\n"
-			   "[fan2]\nautomatic=false\npercent=5000\n");
-		file.close();
+		QVERIFY(writeFile(path,
+			"[zone0]\neffect=4096\nspeed=-7\nduration=999\ntype=abc\n"
+			"colour=not-a-colour\nname=" + QByteArray(500, 'x') + "\n"
+			"[fan1]\nautomatic=false\npercent=0\n"
+			"[fan2]\nautomatic=false\npercent=5000\n"));
 
 		Settings in;
 		QVERIFY(in.load(path));
@@ -211,13 +272,11 @@ private slots:
 	{
 		QTemporaryDir dir;
 		const QString path = dir.filePath(QStringLiteral("typo.conf"));
-		QFile file(path);
-		QVERIFY(file.open(QIODevice::WriteOnly));
-		file.write("[%General]\nallowLowSpeed=true\n\n"
-			   "[fan1]\nautomatic=false\npercent=40%\n\n"
-			   "[fan2]\nautomatic=false\npercent=\n\n"
-			   "[fan3]\nautomatic=false\npercent=0\n");
-		file.close();
+		QVERIFY(writeFile(path,
+			"[%General]\nallowLowSpeed=true\n\n"
+			"[fan1]\nautomatic=false\npercent=40%\n\n"
+			"[fan2]\nautomatic=false\npercent=\n\n"
+			"[fan3]\nautomatic=false\npercent=0\n"));
 
 		Settings in;
 		QVERIFY(in.load(path));
@@ -255,6 +314,112 @@ private slots:
 		Settings empty, target;
 		QVERIFY(!target.adoptMissing(empty));
 		QVERIFY(!target.hasLighting());
+	}
+
+private:
+	/* A profile that knows the fans but was saved without the probe loaded. */
+	static Settings fansOnly(const QString &path, int percent)
+	{
+		Settings settings;
+		if (!writeFile(path, "[%General]\nhasLighting=false\nhasFans=true\n"
+				     "[fan2]\nautomatic=false\npercent=" +
+				     QByteArray::number(percent) + "\n"))
+			return settings;
+		settings.load(path);
+		return settings;
+	}
+
+private slots:
+	/* A restore copies what the source knows, and leaves the labels alone. */
+	void takeOverCopiesCapturedHalvesOnly()
+	{
+		QTemporaryDir dir;
+
+		Settings profile = Settings::acerDefaults();
+		profile.zone(3).name = QStringLiteral("Top");
+		profile.zone(3).color = QColor(Qt::red);
+
+		const Settings source = fansOnly(dir.filePath(QStringLiteral("f.conf")), 45);
+		QVERIFY(source.hasFans());
+		QVERIFY(!source.hasLighting());
+
+		profile.takeOver(source);
+		QCOMPARE(profile.fan(2).percent, 45);
+		QVERIFY(!profile.fan(2).automatic);
+		QCOMPARE(profile.zone(3).color, QColor(Qt::red));
+
+		profile.takeOver(Settings::acerDefaults());
+		QCOMPARE(profile.zone(3).color, kAcerColor);
+		QCOMPARE(profile.zone(3).name, QStringLiteral("Top"));
+		QVERIFY(profile.fan(2).automatic);
+
+		/* What a blank profile counts as captured does not change. */
+		Settings blank;
+		blank.takeOver(Settings::acerDefaults());
+		QVERIFY(!blank.hasLighting());
+		QVERIFY(!blank.hasFans());
+	}
+
+	void backupIsWrittenOnceAndOnlyCompleted()
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath(QStringLiteral("backup.conf"));
+		const QString copy = dir.filePath(QStringLiteral("copy.conf"));
+
+		/* Nothing could be read: no file, so a later run can still back up. */
+		QVERIFY(!Settings::updateBackup(path, Settings()));
+		QVERIFY(!QFile::exists(path));
+
+		/* First run with only the fan driver loaded. */
+		QVERIFY(Settings::updateBackup(
+			path, fansOnly(dir.filePath(QStringLiteral("f.conf")), 60)));
+
+		/* Later the probe is there too: lighting is added, fans are kept. */
+		Settings later = Settings::acerDefaults();
+		later.zone(1).color = QColor(Qt::green);
+		later.fan(2).percent = 90;
+		QVERIFY(Settings::updateBackup(path, later));
+
+		QVERIFY(QFile::copy(path, copy));
+		Settings backup;
+		QVERIFY(backup.load(copy));
+		QVERIFY(backup.hasLighting());
+		QVERIFY(backup.hasFans());
+		QCOMPARE(backup.zone(1).color, QColor(Qt::green));
+		QCOMPARE(backup.fan(2).percent, 60);
+		QVERIFY(!backup.fan(2).automatic);
+
+		/* Complete now: whatever is found afterwards changes nothing. */
+		Settings changed = Settings::acerDefaults();
+		changed.zone(1).color = QColor(Qt::blue);
+		const QByteArray before = contents(path);
+		QVERIFY(!Settings::updateBackup(path, changed));
+		QCOMPARE(contents(path), before);
+	}
+
+	void firstBackupIsWhatWasFound()
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath(QStringLiteral("etc/backup.conf"));
+
+		Settings found = Settings::acerDefaults();
+		found.zone(4).color = QColor(Qt::magenta);
+		QVERIFY(Settings::updateBackup(path, found));
+
+		Settings backup;
+		QVERIFY(backup.load(path));
+		QCOMPARE(backup.zone(4).color, QColor(Qt::magenta));
+		QVERIFY(backup.hasLighting() && backup.hasFans());
+	}
+
+	/* Every variable the launcher passes has to be one the program accepts. */
+	void launcherPassesOnlyAcceptedNames()
+	{
+		const QList<QByteArray> names = QByteArray(PO7CC_SESSION_VARS).split(' ');
+		QVERIFY(!names.isEmpty());
+		for (const QByteArray &name : names)
+			QVERIFY2(SessionEnv::isAllowedName(name), name.constData());
+		QVERIFY(!SessionEnv::isAllowedName("LD_PRELOAD"));
 	}
 
 	void sessionEnvAcceptsOnlyTheSession_data()

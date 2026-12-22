@@ -29,8 +29,9 @@ if [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ]; then
 fi
 
 set -- "$BIN" "$@"
-for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
-	XDG_SESSION_TYPE QT_QPA_PLATFORM
+# The list comes from the build, which also checks that the program accepts
+# every name on it.
+for var in @PO7CC_SESSION_VARS@
 do
 	eval "value=\${$var:-}"
 	if [ -n "$value" ]; then

@@ -3,7 +3,9 @@
 #pragma once
 
 #include <QMainWindow>
-#include <QVector>
+
+#include <array>
+#include <functional>
 
 #include "hardware.h"
 #include "settings.h"
@@ -11,8 +13,8 @@
 
 class QCheckBox;
 class QComboBox;
+class QGridLayout;
 class QLabel;
-class QPushButton;
 class QSlider;
 class QTimer;
 
@@ -60,6 +62,20 @@ private:
 	QWidget *buildFanTab();
 	QWidget *buildPalette();
 	QWidget *buildProfileBox();
+	void buildFanRow(int channel, QGridLayout *grid, QWidget *box);
+
+	/*
+	 * Runs change on every selected zone until one fails, then saves,
+	 * redraws and reports done(number of zones) or the LED error. A
+	 * failure part-way leaves the earlier zones changed on the hardware,
+	 * so saving and redrawing happen either way.
+	 */
+	void changeSelectedZones(const std::function<bool(int zone)> &change,
+				 const std::function<QString(int count)> &done);
+
+	/* Channels are 1-based, like pwmN in sysfs. */
+	FanRow &fanRow(int channel) { return m_fanRows[size_t(channel - 1)]; }
+	void showFanError();
 
 	void setFanPercent(int channel, int percent);
 	void setFanAuto(int channel, bool automatic);
@@ -79,12 +95,9 @@ private:
 	QSlider *m_speed = nullptr;
 	QSlider *m_duration = nullptr;
 	QSlider *m_type = nullptr;
-	QLabel *m_speedValue = nullptr;
-	QLabel *m_durationValue = nullptr;
-	QLabel *m_typeValue = nullptr;
 	QCheckBox *m_applyAtStartup = nullptr;
 
-	QVector<FanRow> m_fanRows;
+	std::array<FanRow, FanController::ChannelCount> m_fanRows;
 	QLabel *m_temps = nullptr;
 	QLabel *m_fanNotice = nullptr;
 	QCheckBox *m_allowLowSpeed = nullptr;

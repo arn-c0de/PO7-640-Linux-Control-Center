@@ -75,6 +75,14 @@ bool plausible(Kind kind, const QByteArray &value)
 
 }
 
+bool SessionEnv::isAllowedName(const QByteArray &name)
+{
+	for (const Allowed &allowed : kAllowed)
+		if (name == allowed.name)
+			return true;
+	return false;
+}
+
 bool SessionEnv::accept(const QByteArray &assignment, QByteArray *name,
 			QByteArray *value)
 {

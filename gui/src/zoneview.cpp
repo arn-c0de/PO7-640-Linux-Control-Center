@@ -20,72 +20,70 @@ static constexpr qreal kDotRadius = 17.0;
 
 ZoneView::ZoneView(QWidget *parent)
 	: QWidget(parent)
-	, m_states(LedController::ZoneCount)
-	, m_names(LedController::ZoneCount)
-	, m_selected(LedController::ZoneCount, false)
 {
 	setMinimumSize(300, 380);
 	setCursor(Qt::PointingHandCursor);
-	for (int zone = 0; zone < LedController::ZoneCount; ++zone)
-		m_names[zone] = tr("Zone %1").arg(zone);
 }
 
 QVector<int> ZoneView::selection() const
 {
 	QVector<int> zones;
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone)
-		if (m_selected[zone])
+		if (m_selected[size_t(zone)])
 			zones.append(zone);
 	return zones;
+}
+
+void ZoneView::selectionEdited()
+{
+	update();
+	emit selectionChanged();
 }
 
 void ZoneView::setSelection(const QVector<int> &zones)
 {
 	m_selected.fill(false);
 	for (int zone : zones)
-		if (zone >= 0 && zone < LedController::ZoneCount)
-			m_selected[zone] = true;
-	update();
-	emit selectionChanged();
+		if (LedController::validZone(zone))
+			m_selected[size_t(zone)] = true;
+	selectionEdited();
 }
 
 void ZoneView::selectAll()
 {
 	m_selected.fill(true);
-	update();
-	emit selectionChanged();
+	selectionEdited();
 }
 
 void ZoneView::setZoneState(int zone, const ZoneState &state)
 {
-	if (zone < 0 || zone >= LedController::ZoneCount)
+	if (!LedController::validZone(zone))
 		return;
-	m_states[zone] = state;
+	m_states[size_t(zone)] = state;
 	update();
 }
 
 void ZoneView::setZoneName(int zone, const QString &name)
 {
-	if (zone < 0 || zone >= LedController::ZoneCount)
+	if (!LedController::validZone(zone))
 		return;
-	m_names[zone] = name;
+	m_names[size_t(zone)] = name;
 	update();
 }
 
-QString ZoneView::zoneName(int zone) const
+/* The chassis outline; the dots are placed relative to it. */
+QRectF ZoneView::bodyRect() const
 {
-	if (zone < 0 || zone >= LedController::ZoneCount)
-		return QString();
-	return m_names[zone];
+	const qreal margin = 24.0;
+	return QRectF(margin, margin, width() - 2 * margin, height() - 2 * margin);
 }
 
 QPointF ZoneView::dotCenter(int zone) const
 {
-	const qreal margin = 24.0;
-	const qreal w = width() - 2 * margin;
-	const qreal h = height() - 2 * margin;
-	return QPointF(margin + kDotPos[zone].x() * w,
-		       margin + kDotPos[zone].y() * h);
+	const QRectF body = bodyRect();
+	const QPointF &pos = kDotPos[zone];
+	return QPointF(body.left() + pos.x() * body.width(),
+		       body.top() + pos.y() * body.height());
 }
 
 int ZoneView::zoneAt(const QPointF &pos) const
@@ -105,18 +103,14 @@ void ZoneView::mousePressEvent(QMouseEvent *event)
 
 	const int zone = zoneAt(event->position());
 	if (zone < 0) {
-		if (!(event->modifiers() & Qt::ControlModifier)) {
-			m_selected.fill(false);
-			update();
-			emit selectionChanged();
-		}
+		if (!(event->modifiers() & Qt::ControlModifier))
+			setSelection({});
 		return;
 	}
 
 	/* Plain click adds to the selection; several zones at once is the point. */
-	m_selected[zone] = !m_selected[zone];
-	update();
-	emit selectionChanged();
+	m_selected[size_t(zone)] = !m_selected[size_t(zone)];
+	selectionEdited();
 }
 
 void ZoneView::mouseDoubleClickEvent(QMouseEvent *event)
@@ -131,9 +125,7 @@ void ZoneView::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 
-	const qreal margin = 24.0;
-	const QRectF body(margin, margin,
-			  width() - 2 * margin, height() - 2 * margin);
+	const QRectF body = bodyRect();
 
 	/* Chassis outline: tower body with a glass side panel hinted on the right. */
 	p.fillRect(rect(), palette().window());
@@ -159,7 +151,8 @@ void ZoneView::paintEvent(QPaintEvent *)
 
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone) {
 		const QPointF c = dotCenter(zone);
-		const ZoneState &state = m_states[zone];
+		const ZoneState &state = m_states[size_t(zone)];
+		const bool selected = m_selected[size_t(zone)];
 		const bool lit = (zone == m_highlight) || state.on;
 
 		QColor fill = state.color;
@@ -181,14 +174,14 @@ void ZoneView::paintEvent(QPaintEvent *)
 		}
 
 		p.setBrush(fill);
-		p.setPen(m_selected[zone]
+		p.setPen(selected
 				 ? QPen(palette().highlight().color(), 3)
 				 : QPen(QColor(90, 90, 96), 1));
 		p.drawEllipse(c, kDotRadius, kDotRadius);
 
-		p.setPen(m_selected[zone] ? palette().highlight().color()
+		p.setPen(selected ? palette().highlight().color()
 					  : palette().text().color());
 		p.drawText(QRectF(c.x() - 60, c.y() + kDotRadius + 4, 120, 18),
-			   Qt::AlignCenter, m_names[zone]);
+			   Qt::AlignCenter, m_names[size_t(zone)]);
 	}
 }

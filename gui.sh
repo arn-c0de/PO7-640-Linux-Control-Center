@@ -18,6 +18,7 @@ set -eu
 cd "$(dirname "$0")"
 ROOT=$(pwd)
 BIN=$ROOT/gui/build/po7cc
+LAUNCHER=$ROOT/gui/build/po7cc-launcher-dev
 
 LOAD_PROBE=0
 REBUILD=0
@@ -30,7 +31,7 @@ for arg in "$@"; do
 	esac
 done
 
-if [ "$REBUILD" -eq 1 ] || [ ! -x "$BIN" ]; then
+if [ "$REBUILD" -eq 1 ] || [ ! -x "$BIN" ] || [ ! -x "$LAUNCHER" ]; then
 	command -v cmake >/dev/null 2>&1 ||
 		{ echo "gui.sh: cmake is missing (apt install cmake qt6-base-dev)" >&2; exit 1; }
 
@@ -87,27 +88,8 @@ fi
 command -v pkexec >/dev/null 2>&1 ||
 	{ echo "gui.sh: pkexec is missing; run 'sudo $BIN' instead" >&2; exit 1; }
 
-# pkexec scrubs the environment, so the graphical session has to be handed
-# over explicitly. Only variables that are really set are passed on: an empty
-# WAYLAND_DISPLAY still counts as set for Qt, which then opens a Wayland
-# connection that cannot work instead of falling back to X11. XDG_RUNTIME_DIR
-# matters just as much - without it Qt falls back to /tmp/runtime-root and the
-# Wayland socket, which lives in the runtime directory, is out of reach.
-if [ -z "${XAUTHORITY:-}" ] && [ -f "$HOME/.Xauthority" ]; then
-	XAUTHORITY=$HOME/.Xauthority
-fi
-
-set -- "$BIN"
-for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_RUNTIME_DIR \
-	XDG_SESSION_TYPE QT_QPA_PLATFORM
-do
-	eval "value=\${$var:-}"
-	if [ -n "$value" ]; then
-		set -- "$@" --session-env "$var=$value"
-	fi
-done
-
-# pkexec runs the binary itself, not 'env': the program checks each variable
-# it is handed, and polkit authorises this one program rather than a generic
-# tool that would set anything for anyone.
-exec pkexec "$@"
+# The hand-over of the graphical session to the root process is the
+# launcher's job. CMake writes a copy of it that points at the binary in the
+# build tree, so the source checkout and the installed program start the same
+# way.
+exec "$LAUNCHER"

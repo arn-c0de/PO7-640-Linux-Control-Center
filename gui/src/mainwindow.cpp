@@ -13,21 +13,50 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QSlider>
 #include <QStatusBar>
 #include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
-#include <cmath>
+#include <array>
 
 /* Quick palette. Acer's own default for every area is 00AEC7. */
-static const char *kPalette[] = {
+static constexpr std::array<const char *, 16> kPalette = {
 	"#ff0000", "#ff5500", "#ff9900", "#ffdd00",
 	"#aaff00", "#00ff00", "#00ffaa", "#00aec7",
 	"#00aaff", "#0044ff", "#7700ff", "#cc00ff",
 	"#ff0088", "#ff88bb", "#ffffff", "#404040",
 };
+
+/* Errors in the status bar and above the fan table. */
+static QString errorStyle()
+{
+	return QStringLiteral("color: #ff6b6b;");
+}
+
+/* Shown where the driver has no value to offer. */
+static QString noValue()
+{
+	return QStringLiteral("—");
+}
+
+static QString percentText(int percent)
+{
+	return QStringLiteral("%1 %").arg(percent);
+}
+
+/* Explanatory text under a group of controls, one point smaller. */
+static QLabel *noteLabel(const QString &text, QWidget *parent)
+{
+	auto *note = new QLabel(text, parent);
+	note->setWordWrap(true);
+	QFont small = note->font();
+	small.setPointSizeF(small.pointSizeF() - 1.0);
+	note->setFont(small);
+	return note;
+}
 
 MainWindow::MainWindow()
 {
@@ -44,8 +73,8 @@ MainWindow::MainWindow()
 	tabs->addTab(buildFanTab(), tr("Fans"));
 	setCentralWidget(tabs);
 
-	QString why;
-	const bool ledReady = m_led.available(&why);
+	const QString why = m_led.whyUnavailable();
+	const bool ledReady = why.isEmpty();
 	if (!ledReady)
 		report(why, true);
 
@@ -58,22 +87,11 @@ MainWindow::MainWindow()
 	 * so "Restore backup" always leads back to the original behaviour.
 	 * Written once and then left alone.
 	 */
-	if (ledReady || m_fans.available()) {
+	const bool anyHardware = ledReady || m_fans.available();
+	if (anyHardware) {
 		const Settings found = Settings::fromHardware(m_led, m_fans);
-		Settings backup;
 
-		/*
-		 * A backup taken while the probe or the driver was missing only
-		 * covers the other half. The missing half is added the first
-		 * time it can be read - nothing here has written to it before
-		 * that, so it is still the original state.
-		 */
-		if (!backup.load(Settings::backupPath())) {
-			if (found.hasLighting() || found.hasFans())
-				found.save(Settings::backupPath());
-		} else if (backup.adoptMissing(found)) {
-			backup.save(Settings::backupPath());
-		}
+		Settings::updateBackup(Settings::backupPath(), found);
 
 		/* Same for the profile: never store a half that was not read. */
 		m_settings.adoptMissing(found);
@@ -84,7 +102,7 @@ MainWindow::MainWindow()
 	for (int zone = 0; zone < LedController::ZoneCount; ++zone)
 		m_zones->setZoneName(zone, m_settings.zone(zone).name);
 
-	if (m_settings.applyAtStartup() && (ledReady || m_fans.available())) {
+	if (m_settings.applyAtStartup() && anyHardware) {
 		QString error;
 		if (m_settings.applyTo(m_led, m_fans, &error))
 			report(tr("Saved settings applied."));
@@ -118,8 +136,8 @@ QWidget *MainWindow::buildPalette()
 	grid->setSpacing(4);
 
 	const int columns = 8;
-	for (int i = 0; i < int(sizeof(kPalette) / sizeof(kPalette[0])); ++i) {
-		const QColor color(kPalette[i]);
+	for (int i = 0; i < int(kPalette.size()); ++i) {
+		const QColor color(kPalette[size_t(i)]);
 		auto *swatch = new QPushButton(box);
 		swatch->setFixedSize(30, 26);
 		swatch->setToolTip(color.name());
@@ -133,7 +151,7 @@ QWidget *MainWindow::buildPalette()
 
 	auto *custom = new QPushButton(tr("Pick a colour…"), box);
 	connect(custom, &QPushButton::clicked, this, &MainWindow::chooseColor);
-	grid->addWidget(custom, 2, 0, 1, columns);
+	grid->addWidget(custom, int(kPalette.size()) / columns, 0, 1, columns);
 
 	return box;
 }
@@ -167,13 +185,8 @@ QWidget *MainWindow::buildProfileBox()
 	buttons->addWidget(defaults);
 	layout->addLayout(buttons);
 
-	auto *note = new QLabel(tr("Changes are saved to %1 as you make them.")
-					.arg(Settings::configPath()), box);
-	note->setWordWrap(true);
-	QFont small = note->font();
-	small.setPointSizeF(small.pointSizeF() - 1.0);
-	note->setFont(small);
-	layout->addWidget(note);
+	layout->addWidget(noteLabel(tr("Changes are saved to %1 as you make them.")
+					    .arg(Settings::configPath()), box));
 
 	return box;
 }
@@ -224,23 +237,23 @@ QWidget *MainWindow::buildLightingTab()
 	effectLayout->addWidget(new QLabel(tr("ID"), effectBox), 0, 0);
 	effectLayout->addWidget(m_effect, 0, 1, 1, 2);
 
-	auto addSlider = [&](int row, const QString &text, QSlider **slider,
-			     QLabel **value) {
-		*slider = new QSlider(Qt::Horizontal, effectBox);
-		(*slider)->setRange(0, 255);
-		(*slider)->setValue(5);
-		*value = new QLabel(QStringLiteral("5"), effectBox);
-		(*value)->setMinimumWidth(28);
-		connect(*slider, &QSlider::valueChanged, *value,
+	auto addSlider = [&](int row, const QString &text, int initial) {
+		auto *slider = new QSlider(Qt::Horizontal, effectBox);
+		slider->setRange(0, 255);
+		auto *value = new QLabel(effectBox);
+		value->setMinimumWidth(28);
+		connect(slider, &QSlider::valueChanged, value,
 			qOverload<int>(&QLabel::setNum));
+		slider->setValue(initial);
+		value->setNum(initial);
 		effectLayout->addWidget(new QLabel(text, effectBox), row, 0);
-		effectLayout->addWidget(*slider, row, 1);
-		effectLayout->addWidget(*value, row, 2);
+		effectLayout->addWidget(slider, row, 1);
+		effectLayout->addWidget(value, row, 2);
+		return slider;
 	};
-	addSlider(1, tr("Speed"), &m_speed, &m_speedValue);
-	addSlider(2, tr("Duration"), &m_duration, &m_durationValue);
-	addSlider(3, tr("Type"), &m_type, &m_typeValue);
-	m_type->setValue(0);
+	m_speed = addSlider(1, tr("Speed"), 5);
+	m_duration = addSlider(2, tr("Duration"), 5);
+	m_type = addSlider(3, tr("Type"), 0);
 
 	/* Grey out the fields the chosen effect does not use. */
 	connect(m_effect, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
@@ -254,15 +267,10 @@ QWidget *MainWindow::buildLightingTab()
 	connect(apply, &QPushButton::clicked, this, &MainWindow::applyEffect);
 	effectLayout->addWidget(apply, 4, 0, 1, 3);
 
-	auto *note = new QLabel(
+	effectLayout->addWidget(noteLabel(
 		tr("Effect names are not verified yet, so the numeric IDs are "
 		   "shown. Colour only becomes visible on a static effect — a "
-		   "running animation overwrites it."), effectBox);
-	note->setWordWrap(true);
-	QFont noteFont = note->font();
-	noteFont.setPointSizeF(noteFont.pointSizeF() - 1.0);
-	note->setFont(noteFont);
-	effectLayout->addWidget(note, 5, 0, 1, 3);
+		   "running animation overwrites it."), effectBox), 5, 0, 1, 3);
 
 	side->addWidget(effectBox);
 
@@ -296,7 +304,7 @@ QWidget *MainWindow::buildFanTab()
 
 	m_fanNotice = new QLabel(page);
 	m_fanNotice->setWordWrap(true);
-	m_fanNotice->setStyleSheet(QStringLiteral("color: #ff6b6b;"));
+	m_fanNotice->setStyleSheet(errorStyle());
 	m_fanNotice->hide();
 	layout->addWidget(m_fanNotice);
 
@@ -309,69 +317,8 @@ QWidget *MainWindow::buildFanTab()
 	grid->addWidget(new QLabel(tr("Speed"), box), 0, 4);
 	grid->addWidget(new QLabel(tr("Firmware"), box), 0, 5);
 
-	m_fanRows.resize(FanController::ChannelCount + 1);   /* 1-based channels */
-
-	for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-		FanRow row;
-		grid->addWidget(new QLabel(QString::number(channel), box), channel, 0);
-
-		row.slider = new QSlider(Qt::Horizontal, box);
-		row.slider->setRange(m_settings.minPercent(), 100);
-		row.slider->setValue(qBound(m_settings.minPercent(),
-					    m_settings.fan(channel).percent, 100));
-		row.initialised = m_hadConfig;
-		grid->addWidget(row.slider, channel, 1);
-
-		row.value = new QLabel(box);
-		row.value->setMinimumWidth(44);
-		grid->addWidget(row.value, channel, 2);
-
-		row.live = new QLabel(QStringLiteral("—"), box);
-		row.live->setMinimumWidth(56);
-		row.live->setToolTip(tr("What the chip reports right now. The "
-					"firmware keeps nudging this towards its "
-					"own target, so it drifts away from the "
-					"setpoint."));
-		grid->addWidget(row.live, channel, 3);
-
-		row.rpm = new QLabel(QStringLiteral("—"), box);
-		row.rpm->setMinimumWidth(88);
-		grid->addWidget(row.rpm, channel, 4);
-
-		row.automatic = new QCheckBox(box);
-		row.automatic->setToolTip(tr("Hand this channel back to the firmware"));
-		grid->addWidget(row.automatic, channel, 5);
-
-		/*
-		 * Write after a short pause instead of on sliderReleased: that
-		 * signal never fires when the groove is clicked or the value is
-		 * changed with the keyboard, which made those look broken.
-		 */
-		row.debounce = new QTimer(this);
-		row.debounce->setSingleShot(true);
-		row.debounce->setInterval(150);
-		connect(row.debounce, &QTimer::timeout, this, [this, channel] {
-			setFanPercent(channel, m_fanRows[channel].slider->value());
-		});
-
-		connect(row.slider, &QSlider::valueChanged, this,
-			[this, channel](int percent) {
-				FanRow &r = m_fanRows[channel];
-				r.value->setText(QStringLiteral("%1 %").arg(percent));
-				if (r.updating)
-					return;   /* refresh, not the user */
-				r.debounce->start();
-			});
-
-		connect(row.automatic, &QCheckBox::toggled, this,
-			[this, channel](bool on) {
-				if (!m_fanRows[channel].updating)
-					setFanAuto(channel, on);
-			});
-
-		m_fanRows[channel] = row;
-		row.value->setText(QStringLiteral("%1 %").arg(row.slider->value()));
-	}
+	for (int channel = 1; channel <= FanController::ChannelCount; ++channel)
+		buildFanRow(channel, grid, box);
 	layout->addWidget(box);
 
 	m_allowLowSpeed = new QCheckBox(
@@ -380,12 +327,13 @@ QWidget *MainWindow::buildFanTab()
 	connect(m_allowLowSpeed, &QCheckBox::toggled, this, [this](bool allow) {
 		m_settings.setAllowLowSpeed(allow);
 		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-			FanRow &row = m_fanRows[channel];
+			FanRow &row = fanRow(channel);
 			const bool raised = row.slider->value() < m_settings.minPercent();
 
-			row.updating = true;
-			row.slider->setMinimum(m_settings.minPercent());
-			row.updating = false;
+			{
+				const QScopedValueRollback updating(row.updating, true);
+				row.slider->setMinimum(m_settings.minPercent());
+			}
 
 			/*
 			 * The clamp above moved the handle without writing. A
@@ -412,6 +360,67 @@ QWidget *MainWindow::buildFanTab()
 	return page;
 }
 
+void MainWindow::buildFanRow(int channel, QGridLayout *grid, QWidget *box)
+{
+	FanRow &row = fanRow(channel);
+
+	grid->addWidget(new QLabel(QString::number(channel), box), channel, 0);
+
+	row.slider = new QSlider(Qt::Horizontal, box);
+	row.slider->setRange(m_settings.minPercent(), 100);
+	row.slider->setValue(qBound(m_settings.minPercent(),
+				    m_settings.fan(channel).percent, 100));
+	row.initialised = m_hadConfig;
+	grid->addWidget(row.slider, channel, 1);
+
+	row.value = new QLabel(percentText(row.slider->value()), box);
+	row.value->setMinimumWidth(44);
+	grid->addWidget(row.value, channel, 2);
+
+	row.live = new QLabel(noValue(), box);
+	row.live->setMinimumWidth(56);
+	row.live->setToolTip(tr("What the chip reports right now. The "
+				"firmware keeps nudging this towards its "
+				"own target, so it drifts away from the "
+				"setpoint."));
+	grid->addWidget(row.live, channel, 3);
+
+	row.rpm = new QLabel(noValue(), box);
+	row.rpm->setMinimumWidth(88);
+	grid->addWidget(row.rpm, channel, 4);
+
+	row.automatic = new QCheckBox(box);
+	row.automatic->setToolTip(tr("Hand this channel back to the firmware"));
+	grid->addWidget(row.automatic, channel, 5);
+
+	/*
+	 * Write after a short pause instead of on sliderReleased: that
+	 * signal never fires when the groove is clicked or the value is
+	 * changed with the keyboard, which made those look broken.
+	 */
+	row.debounce = new QTimer(this);
+	row.debounce->setSingleShot(true);
+	row.debounce->setInterval(150);
+	connect(row.debounce, &QTimer::timeout, this, [this, channel] {
+		setFanPercent(channel, fanRow(channel).slider->value());
+	});
+
+	connect(row.slider, &QSlider::valueChanged, this,
+		[this, channel](int percent) {
+			FanRow &r = fanRow(channel);
+			r.value->setText(percentText(percent));
+			if (r.updating)
+				return;   /* refresh, not the user */
+			r.debounce->start();
+		});
+
+	connect(row.automatic, &QCheckBox::toggled, this,
+		[this, channel](bool on) {
+			if (!fanRow(channel).updating)
+				setFanAuto(channel, on);
+		});
+}
+
 void MainWindow::onSelectionChanged()
 {
 	const QVector<int> selection = m_zones->selection();
@@ -423,7 +432,7 @@ void MainWindow::onSelectionChanged()
 	} else {
 		QStringList names;
 		for (int zone : selection)
-			names << m_zones->zoneName(zone);
+			names << m_settings.zone(zone).name;
 		m_selectionLabel->setText(tr("Selected: %1").arg(names.join(", ")));
 	}
 
@@ -446,7 +455,8 @@ void MainWindow::onSelectionChanged()
 		m_effect->setCurrentIndex(restore);
 }
 
-void MainWindow::applyColor(const QColor &color)
+void MainWindow::changeSelectedZones(const std::function<bool(int zone)> &change,
+				     const std::function<QString(int count)> &done)
 {
 	const QVector<int> selection = m_zones->selection();
 	if (selection.isEmpty()) {
@@ -456,32 +466,39 @@ void MainWindow::applyColor(const QColor &color)
 
 	adoptHardwareState();
 
-	/*
-	 * A failure part-way leaves the earlier zones changed on the hardware,
-	 * so they are saved and redrawn either way; otherwise the profile and
-	 * the display would both show the state from before the attempt.
-	 */
 	bool ok = true;
+	QString error;
 	for (int zone : selection) {
-		if (!m_led.setColor(zone, color)) {
+		if (!change(zone)) {
 			ok = false;
+			error = m_led.lastError();
 			break;
 		}
-		m_settings.zone(zone).color = color;
 	}
-	const QString error = m_led.lastError();
 
 	saveSettings();
 	refreshZones();
 	if (ok)
-		report(tr("%1 set on %2 zone(s).").arg(color.name()).arg(selection.size()));
+		report(done(int(selection.size())));
 	else
 		report(error, true);
 }
 
+void MainWindow::applyColor(const QColor &color)
+{
+	changeSelectedZones([this, color](int zone) {
+		if (!m_led.setColor(zone, color))
+			return false;
+		m_settings.zone(zone).color = color;
+		return true;
+	}, [color](int count) {
+		return tr("%1 set on %2 zone(s).").arg(color.name()).arg(count);
+	});
+}
+
 void MainWindow::chooseColor()
 {
-	const QColor color = QColorDialog::getColor(QColor(0x00, 0xae, 0xc7), this,
+	const QColor color = QColorDialog::getColor(kAcerColor, this,
 						    tr("Zone colour"));
 	if (color.isValid())
 		applyColor(color);
@@ -489,82 +506,44 @@ void MainWindow::chooseColor()
 
 void MainWindow::applyEffect()
 {
-	const QVector<int> selection = m_zones->selection();
-	if (selection.isEmpty()) {
-		report(tr("Select at least one zone first."));
-		return;
-	}
-	if (!m_effect->currentData().isValid()) {
+	/* An empty selection offers no effect either; that has its own message. */
+	if (!m_zones->selection().isEmpty() && !m_effect->currentData().isValid()) {
 		report(tr("The selected zones share no common effect."));
 		return;
 	}
 
-	adoptHardwareState();
-
 	const int effect = m_effect->currentData().toInt();
-	bool ok = true;
-	QString error;
-	for (int zone : selection) {
+	changeSelectedZones([this, effect](int zone) {
 		if (!m_led.setBehavior(zone, true, effect, m_speed->value(),
-				       m_duration->value(), m_type->value())) {
-			ok = false;
-			error = m_led.lastError();
-			break;
-		}
+				       m_duration->value(), m_type->value()))
+			return false;
 		rememberZone(zone);
-	}
-
-	saveSettings();
-	refreshZones();
-	if (ok)
-		report(tr("Effect %1 applied to %2 zone(s).").arg(effect).arg(selection.size()));
-	else
-		report(error, true);
+		return true;
+	}, [effect](int count) {
+		return tr("Effect %1 applied to %2 zone(s).").arg(effect).arg(count);
+	});
 }
 
 void MainWindow::setZonesOn(bool on)
 {
-	const QVector<int> selection = m_zones->selection();
-	if (selection.isEmpty()) {
-		report(tr("Select at least one zone first."));
-		return;
-	}
-
-	adoptHardwareState();
-
-	bool ok = true;
-	QString error;
-	for (int zone : selection) {
-		const ZoneSetting &saved = m_settings.zone(zone);
-
+	changeSelectedZones([this, on](int zone) {
 		/*
 		 * Switching on restores what that zone last ran, falling back to
-		 * Acer's shipped profile: area 0 animates, the others are static.
+		 * Acer's shipped profile when that is not something it supports.
 		 */
-		int effect = saved.effect;
-		int speed = saved.speed, duration = saved.duration, type = saved.type;
-		if (on && !LedController::effectSupported(zone, effect)) {
-			effect   = (zone == 0) ? 1 : 0;
-			speed    = (zone == 0) ? 5 : 0;
-			duration = (zone == 0) ? 5 : 0;
-			type     = 0;
-		}
+		ZoneBehavior wanted = m_settings.zone(zone);
+		if (on && !LedController::effectSupported(zone, wanted.effect))
+			wanted = LedController::acerDefault(zone);
+		wanted.on = on;
 
-		if (!m_led.setBehavior(zone, on, effect, speed, duration, type)) {
-			ok = false;
-			error = m_led.lastError();
-			break;
-		}
+		if (!m_led.setBehavior(zone, wanted))
+			return false;
 		rememberZone(zone);
-	}
-
-	saveSettings();
-	refreshZones();
-	if (!ok)
-		report(error, true);
-	else
-		report(on ? tr("%1 zone(s) on.").arg(selection.size())
-			  : tr("%1 zone(s) off.").arg(selection.size()));
+		return true;
+	}, [on](int count) {
+		return on ? tr("%1 zone(s) on.").arg(count)
+			  : tr("%1 zone(s) off.").arg(count);
+	});
 }
 
 void MainWindow::identifySelected()
@@ -613,13 +592,13 @@ void MainWindow::renameSelected()
 
 void MainWindow::renameZone(int zone)
 {
-	if (zone < 0 || zone >= LedController::ZoneCount)
+	if (!LedController::validZone(zone))
 		return;
 
 	bool ok = false;
 	const QString name = QInputDialog::getText(
 		this, tr("Rename zone %1").arg(zone), tr("Name of the case part:"),
-		QLineEdit::Normal, m_zones->zoneName(zone), &ok);
+		QLineEdit::Normal, m_settings.zone(zone).name, &ok);
 
 	const QString cleaned = name.simplified().left(Settings::MaxNameLength);
 	if (!ok || cleaned.isEmpty())
@@ -644,35 +623,31 @@ void MainWindow::refreshFans()
 	/* Picks the device up again after the module was reloaded. */
 	if (!m_fans.refresh()) {
 		m_temps->setText(tr("predator_orion hwmon device not found"));
-		for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-			m_fanRows[channel].live->setText(QStringLiteral("—"));
-			m_fanRows[channel].rpm->setText(QStringLiteral("—"));
+		for (FanRow &row : m_fanRows) {
+			row.live->setText(noValue());
+			row.rpm->setText(noValue());
 		}
 		return;
 	}
 
 	QStringList temps;
-	for (int index = 1; index <= 4; ++index) {
-		const double value = m_fans.temperature(index);
-		if (!std::isnan(value))
-			temps << tr("temp%1 %2 °C").arg(index).arg(value, 0, 'f', 1);
+	for (int index = 1; index <= FanController::TempCount; ++index) {
+		if (const auto value = m_fans.temperature(index))
+			temps << tr("temp%1 %2 °C").arg(index).arg(*value, 0, 'f', 1);
 	}
 	m_temps->setText(temps.join(QStringLiteral("   ")));
 
 	for (int channel = 1; channel <= FanController::ChannelCount; ++channel) {
-		FanRow &row = m_fanRows[channel];
+		FanRow &row = fanRow(channel);
 
-		const int percent = m_fans.percent(channel);
-		row.live->setText(percent < 0 ? QStringLiteral("—")
-					      : QStringLiteral("%1 %").arg(percent));
+		const auto percent = m_fans.percent(channel);
+		row.live->setText(percent ? percentText(*percent) : noValue());
 
-		const int rpm = m_fans.rpm(channel);
-		row.rpm->setText(rpm < 0 ? tr("no reading") : tr("%1 rpm").arg(rpm));
+		const auto rpm = m_fans.rpm(channel);
+		row.rpm->setText(rpm ? tr("%1 rpm").arg(*rpm) : tr("no reading"));
 
-		const bool automatic = m_fans.isAuto(channel);
-
-		row.updating = true;
-		row.automatic->setChecked(automatic);
+		const QScopedValueRollback updating(row.updating, true);
+		row.automatic->setChecked(m_fans.isAuto(channel));
 
 		/*
 		 * The handle is a setpoint, not a reading, and is placed once.
@@ -680,13 +655,19 @@ void MainWindow::refreshFans()
 		 * the firmware constantly walks the PWM back towards its own
 		 * target, so reading and setpoint never agree for long.
 		 */
-		if (!row.initialised && percent >= 0) {
-			row.slider->setValue(qBound(row.slider->minimum(), percent,
+		if (!row.initialised && percent) {
+			row.slider->setValue(qBound(row.slider->minimum(), *percent,
 						    row.slider->maximum()));
 			row.initialised = true;
 		}
-		row.updating = false;
 	}
+}
+
+void MainWindow::showFanError()
+{
+	m_fanNotice->setText(m_fans.lastError());
+	m_fanNotice->show();
+	report(m_fans.lastError(), true);
 }
 
 void MainWindow::setFanPercent(int channel, int percent)
@@ -694,9 +675,7 @@ void MainWindow::setFanPercent(int channel, int percent)
 	adoptHardwareState();
 
 	if (!m_fans.setPercent(channel, percent)) {
-		m_fanNotice->setText(m_fans.lastError());
-		m_fanNotice->show();
-		report(m_fans.lastError(), true);
+		showFanError();
 		return;
 	}
 
@@ -706,10 +685,11 @@ void MainWindow::setFanPercent(int channel, int percent)
 	saveSettings();
 
 	/* Writing pwmN puts the channel in manual mode; reflect that. */
-	FanRow &row = m_fanRows[channel];
-	row.updating = true;
-	row.automatic->setChecked(false);
-	row.updating = false;
+	{
+		FanRow &row = fanRow(channel);
+		const QScopedValueRollback updating(row.updating, true);
+		row.automatic->setChecked(false);
+	}
 
 	report(tr("Channel %1 → %2 %").arg(channel).arg(percent));
 }
@@ -718,27 +698,24 @@ void MainWindow::setFanAuto(int channel, bool automatic)
 {
 	adoptHardwareState();
 
+	FanRow &row = fanRow(channel);
 	const bool ok = automatic
 			? m_fans.setAuto(channel)
-			: m_fans.setPercent(channel, m_fanRows[channel].slider->value());
+			: m_fans.setPercent(channel, row.slider->value());
 
 	if (!ok) {
-		m_fanNotice->setText(m_fans.lastError());
-		m_fanNotice->show();
-		report(m_fans.lastError(), true);
+		showFanError();
 
 		/* The switch did not take, so do not pretend it did. */
-		FanRow &row = m_fanRows[channel];
-		row.updating = true;
+		const QScopedValueRollback updating(row.updating, true);
 		row.automatic->setChecked(!automatic);
-		row.updating = false;
 		return;
 	}
 
 	m_fanNotice->hide();
 	m_settings.fan(channel).automatic = automatic;
 	if (!automatic)
-		m_settings.fan(channel).percent = m_fanRows[channel].slider->value();
+		m_settings.fan(channel).percent = row.slider->value();
 	saveSettings();
 
 	report(automatic ? tr("Channel %1 back under firmware control").arg(channel)
@@ -749,17 +726,9 @@ void MainWindow::setFanAuto(int channel, bool automatic)
 void MainWindow::rememberZone(int zone)
 {
 	const ZoneState state = m_led.readState(zone);
-	ZoneSetting &saved = m_settings.zone(zone);
 
-	if (!state.valid)
-		return;
-
-	saved.on       = state.on;
-	saved.effect   = state.effect;
-	saved.speed    = state.speed;
-	saved.duration = state.duration;
-	saved.type     = state.type;
-	saved.color    = state.color;
+	if (state.valid)
+		m_settings.zone(zone).setBehavior(state);
 }
 
 /*
@@ -799,24 +768,17 @@ void MainWindow::applySettings(const Settings &settings, const QString &what)
 	 * A half the source never captured was not applied either, so it is
 	 * not copied into the profile.
 	 */
-	for (int zone = 0; settings.hasLighting() && zone < LedController::ZoneCount;
-	     ++zone) {
-		const QString name = m_settings.zone(zone).name;
-		m_settings.zone(zone) = settings.zone(zone);
-		m_settings.zone(zone).name = name;
-	}
+	m_settings.takeOver(settings);
+
 	for (int channel = 1;
 	     settings.hasFans() && channel <= FanController::ChannelCount; ++channel) {
-		m_settings.fan(channel) = settings.fan(channel);
-
-		FanRow &row = m_fanRows[channel];
-		row.updating = true;
+		FanRow &row = fanRow(channel);
+		const QScopedValueRollback updating(row.updating, true);
 		row.automatic->setChecked(settings.fan(channel).automatic);
 		row.slider->setValue(qBound(row.slider->minimum(),
 					    settings.fan(channel).percent,
 					    row.slider->maximum()));
 		row.initialised = true;
-		row.updating = false;
 	}
 
 	saveSettings();
@@ -859,6 +821,5 @@ void MainWindow::restoreAcerDefaults()
 void MainWindow::report(const QString &message, bool error)
 {
 	statusBar()->showMessage(message, error ? 0 : 4000);
-	statusBar()->setStyleSheet(error ? QStringLiteral("color: #ff6b6b;")
-					 : QString());
+	statusBar()->setStyleSheet(error ? errorStyle() : QString());
 }
