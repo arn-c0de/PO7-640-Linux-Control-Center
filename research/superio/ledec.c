@@ -89,17 +89,25 @@ static void dump_range(const char *label)
 
 int main(int argc, char **argv)
 {
-	int value = (argc > 1) ? (int)strtol(argv[1], NULL, 0) : 0xff;
-	int seconds = (argc > 2) ? atoi(argv[2]) : 5;
-	int hz = (argc > 3) ? atoi(argv[3]) : 500;
+	const int dump = (argc > 1 && !strcmp(argv[1], "dump"));
+	int value = 0xff, seconds = 5, hz = 500;
 	int i, tick, ticks;
 	unsigned int delay_us;
+
+	if (!dump &&
+	    ((argc > 1 && po7_parse_int(argv[1], &value)) ||
+	     (argc > 2 && po7_parse_int(argv[2], &seconds)) ||
+	     (argc > 3 && po7_parse_int(argv[3], &hz)) || argc > 4)) {
+		fprintf(stderr,
+			"usage: ledec [dump | <value 0-255> [seconds [hz]]]\n");
+		return 1;
+	}
 
 	/* Strict: this tool writes, so only on the verified chip. */
 	if (po7_ec_init("ledec", 1))
 		return 1;
 
-	if (argc > 1 && !strcmp(argv[1], "dump")) {
+	if (dump) {
 		printf("EC range 0x%02x-0x%02x, three times 300 ms apart:\n\n",
 		       LED_FIRST, LED_LAST);
 		for (i = 0; i < 3; i++) {
@@ -111,6 +119,10 @@ int main(int argc, char **argv)
 
 	if (value < 0 || value > 255) {
 		fprintf(stderr, "ledec: value must be between 0 and 255\n");
+		return 1;
+	}
+	if (seconds < 1 || seconds > 600) {
+		fprintf(stderr, "ledec: duration must be between 1 and 600 s\n");
 		return 1;
 	}
 	if (hz < 1 || hz > 5000) {

@@ -12,7 +12,10 @@
 #ifndef PO7_SUPERIO_H
 #define PO7_SUPERIO_H
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/io.h>
 #include <unistd.h>
 
@@ -33,6 +36,29 @@
 #define EC_EXTENT		8
 
 static unsigned short po7_ec_base;
+
+/*
+ * Strict integer parse for command line arguments; base 0, so 0x40 works.
+ * atoi() returns 0 for "abc" and accepts "3junk", and these tools write to
+ * registers on the strength of what they are given.
+ *
+ * Returns 0 and fills *out, or -1 when the text is not exactly one integer.
+ */
+static inline int po7_parse_int(const char *text, int *out)
+{
+	char *end;
+	long value;
+
+	errno = 0;
+	value = strtol(text, &end, 0);
+	if (end == text || *end != '\0')
+		return -1;
+	if (errno == ERANGE || value < INT_MIN || value > INT_MAX)
+		return -1;
+
+	*out = (int)value;
+	return 0;
+}
 
 static inline int sio_read(int reg)
 {

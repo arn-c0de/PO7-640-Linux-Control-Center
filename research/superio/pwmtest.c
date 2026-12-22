@@ -76,8 +76,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	fan = atoi(argv[1]) - 1;
-	target = atoi(argv[2]);
+	if (po7_parse_int(argv[1], &fan) || po7_parse_int(argv[2], &target)) {
+		fprintf(stderr, "pwmtest: channel and duty must be whole numbers\n");
+		return 1;
+	}
+	fan--;
 
 	if (fan < 0 || fan >= NUM_FANS) {
 		fprintf(stderr, "pwmtest: channel must be between 1 and %d\n",
